@@ -18,6 +18,23 @@ const PLACEHOLDER_SECRET = /change[-_ ]?(this|me)|replace[-_ ]?me|your[-_ ]?(sec
 /** Used only outside production, when COOKIE_SECRET is not set. Public in the source on purpose: it protects nothing. */
 const DEVELOPMENT_ONLY_SECRET = 'development-only-cookie-secret-not-for-production-use';
 
+/**
+ * The attributes of the session cookie, shared by login (sets it) and logout (clears it) so they can never drift apart.
+ * Outside development and test (including an unset NODE_ENV: fail closed) the cookie is Secure and SameSite=Strict, so production and
+ * staging must be served over HTTPS. There is deliberately no environment variable to switch Secure off.
+ */
+export interface SessionCookieAttributes {
+  httpOnly: true;
+  secure: boolean;
+  sameSite: 'strict' | 'lax';
+  path: '/';
+}
+
+export function sessionCookieAttributes(nodeEnv: string | undefined): SessionCookieAttributes {
+  const relaxed = isRelaxedEnvironment(nodeEnv);
+  return { httpOnly: true, secure: !relaxed, sameSite: relaxed ? 'lax' : 'strict', path: '/' };
+}
+
 export interface CookieSecret {
   secret: string;
   /** A development-only notice for the caller to log. Never contains the secret. */

@@ -2,6 +2,7 @@ import { type FastifyRequest, type FastifyReply } from 'fastify';
 import { adminService } from './admin.service.js';
 import { registerAdminSchema, loginAdminSchema, createAdminSchema, type RegisterAdminInput, type LoginAdminInput, type CreateAdminInput } from './admin.schema.js';
 import { handleError } from '../../utils/errors.js';
+import { sessionCookieAttributes } from '../../config/security.js';
 import { type ApiSuccessResponse } from '../../types/api.js';
 import { type Admin } from '@prisma/client';
 
@@ -72,12 +73,8 @@ export class AdminController {
       const { admin, sessionToken } = await adminService.loginAdmin(validatedData);
 
       // Set session cookie
-      const isProduction = process.env.NODE_ENV === 'production';
       reply.setCookie(adminService.getSessionCookieName(), sessionToken, {
-        httpOnly: true,
-        secure: isProduction,
-        sameSite: isProduction ? 'strict' : 'lax',
-        path: '/',
+        ...sessionCookieAttributes(process.env.NODE_ENV),
         maxAge: adminService.getSessionDuration() / 1000, // Convert to seconds
       });
 
@@ -107,7 +104,7 @@ export class AdminController {
       }
 
       // Clear cookie
-      reply.clearCookie(adminService.getSessionCookieName(), { path: '/' });
+      reply.clearCookie(adminService.getSessionCookieName(), sessionCookieAttributes(process.env.NODE_ENV));
 
       const response: ApiSuccessResponse<null> = {
         success: true,

@@ -148,18 +148,22 @@ export class AdminService {
 
     // Check if session is expired
     if (session.expiresAt < new Date()) {
-      // Delete expired session
-      await this.db.adminSession.delete({
+      // deleteMany: a concurrent logout may already have removed the row, which is not an error (delete would throw P2025 -> 500)
+      await this.db.adminSession.deleteMany({
         where: { id: session.id },
       });
       return null;
     }
 
-    // Update last used timestamp
-    await this.db.adminSession.update({
+    // Update last used timestamp. updateMany: if the session was deleted since the lookup (logout in another request), nothing is
+    // updated and the session is treated as invalid instead of failing with P2025.
+    const touched = await this.db.adminSession.updateMany({
       where: { id: session.id },
       data: { lastUsedAt: new Date() },
     });
+    if (touched.count === 0) {
+      return null;
+    }
 
     // Return admin without passwordHash
     const { passwordHash: _, ...adminWithoutPassword } = session.admin;

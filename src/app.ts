@@ -1,6 +1,7 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import cors from '@fastify/cors';
 import cookie from '@fastify/cookie';
+import { globalErrorHandler } from './middleware/error-handler.js';
 import { registerSwagger } from './config/swagger.js';
 import { parseTrustProxy, resolveCookieSecret, resolveSetupTokenTtlHours, toFastifyTrustProxy } from './config/security.js';
 import { schoolRoutes } from './modules/school/school.routes.js';
@@ -44,6 +45,9 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     trustProxy: toFastifyTrustProxy(trustProxy),
   });
   if (cookieSecret.warning) app.log.warn(cookieSecret.warning);
+
+  // Never echo the message of a 5xx error to the client (a database outage, for example, would leak a source path and query).
+  app.setErrorHandler(globalErrorHandler);
 
   // Register plugins
   await app.register(cors, {

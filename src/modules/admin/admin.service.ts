@@ -3,7 +3,7 @@ import prisma from '../../config/database.js';
 import { type RegisterAdminInput, type LoginAdminInput, type CreateAdminInput } from './admin.schema.js';
 import { hashSetupToken } from '../school/setup-token.js';
 import { AppError } from '../../utils/errors.js';
-import { hashPassword, verifyPassword } from '../../utils/password.js';
+import { hashPassword, verifyAgainstDummyHash, verifyPassword } from '../../utils/password.js';
 import { generateSessionToken, hashSessionToken } from '../../utils/crypto.js';
 
 const SESSION_DURATION_DAYS = 7;
@@ -88,6 +88,8 @@ export class AdminService {
 
     // Generic error message for security
     if (!admin) {
+      // Same PBKDF2 cost as a real check, so the response time does not reveal that the email is unknown (B-2).
+      await verifyAgainstDummyHash(data.password);
       throw new AppError(401, 'Invalid email or password');
     }
 

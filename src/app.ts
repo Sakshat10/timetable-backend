@@ -60,8 +60,8 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     hook: 'onRequest',
   });
 
-  // Register Swagger documentation
-  await registerSwagger(app);
+  // Register Swagger documentation (the /docs UI is served only in development and test, or with ENABLE_API_DOCS=true)
+  await registerSwagger(app, env);
 
   // Health check endpoint
   app.get('/health', {

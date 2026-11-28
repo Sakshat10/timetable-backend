@@ -44,7 +44,7 @@ async function main(): Promise<void> {
   await assertQueueIsEmpty();
   const before = await fingerprint();
   const newBefore = await newTableCounts();
-  const app = await buildApp();
+  const app = await buildApp({ env: { ...process.env, ENABLE_API_DOCS: 'true' } }); // the test reads /docs/json: docs are off by default in production (B-7)
   await app.ready();
   const worldA = await createWorld('M11AP');
   await new Promise((r) => setTimeout(r, 5));

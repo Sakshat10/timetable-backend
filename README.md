@@ -23,7 +23,7 @@ The frontend lives in a separate repository. This repository contains the API, t
   published versions are immutable history; a draft whose configuration changed since generation is reported as stale.
 - **Substitutions**: teacher absences, cover requests, automatic and manual substitute assignment with a school-level policy
   for four consecutive periods, and a history of events.
-- **API documentation**: Swagger UI at `/docs` and the OpenAPI document at `/docs/json`.
+- **API documentation**: Swagger UI at `/docs` and the OpenAPI document at `/docs/json`, served only in development and test. Elsewhere they are off unless `ENABLE_API_DOCS=true`.
 
 ## Tech stack
 
@@ -93,7 +93,7 @@ npm start          # run the compiled build
 npm run typecheck  # type-check without emitting
 ```
 
-Health check: `GET /health`. Swagger UI: `http://localhost:4000/docs`.
+Health check: `GET /health`. Swagger UI: `http://localhost:4000/docs` (development and test only; set `ENABLE_API_DOCS=true` to serve it elsewhere).
 
 To issue a new setup token for a school whose token expired or that has no admin yet:
 `npm run setup-token -- --school-id <uuid> --confirm-code <school code> [--ttl-hours <1-168>]`

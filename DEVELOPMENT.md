@@ -22,7 +22,7 @@ npm run prisma:migrate      # applies migrations to the database in DATABASE_URL
 npm run dev
 ```
 
-The API listens on `http://localhost:4000`. Check `GET /health`; Swagger UI is at `/docs` (OpenAPI JSON at `/docs/json`).
+The API listens on `http://localhost:4000`. Check `GET /health`; Swagger UI is at `/docs` (OpenAPI JSON at `/docs/json`) when `NODE_ENV` is `development` or `test`; in any other environment it is off unless `ENABLE_API_DOCS=true`.
 
 `npm install` runs a `postinstall` step (`prisma skills sync`) that may create local tool folders (`.agents/`, `.cursor/`, ...).
 They are git-ignored and failures are ignored.

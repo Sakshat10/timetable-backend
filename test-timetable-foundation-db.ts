@@ -316,7 +316,7 @@ async function main(): Promise<void> {
     // =================================================================================================================
     section('4. HTTP and Swagger');
     {
-      const app = await buildApp();
+      const app = await buildApp({ env: { ...process.env, ENABLE_API_DOCS: 'true' } }); // this section reads /docs/json: docs are off by default in production (B-7)
       const passwordHash = await hashPassword('Api#Test-Pass-2030');
       const email = `cap-${Date.now()}@test.local`;
       await prisma.admin.update({ where: { id: world.adminId }, data: { email, passwordHash } });

@@ -53,7 +53,7 @@ async function main(): Promise<void> {
   const newBefore = await newTableCounts();
   const worldA: World = await createWorld('M11KA');
   const worldB: World = await createWorld('M11KB');
-  const app = await buildApp();
+  const app = await buildApp({ env: { ...process.env, ENABLE_API_DOCS: 'true' } }); // the test reads /docs/json: docs are off by default in production (B-7)
   const savedCap = process.env.MAX_DRAFTS_PER_YEAR;
 
   const login = async (world: World): Promise<string> => {

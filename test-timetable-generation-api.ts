@@ -254,6 +254,35 @@ async function main(): Promise<void> {
         delete process.env.SOLVER_QUEUE_MAX;
         await deactivateAll();
       }
+
+      // B-1: a per-school cap (default 2 active runs across ALL the school's years) so one school cannot fill the shared queue
+      const s1 = await mkYear(worldA, 'sq1');
+      const s2 = await mkYear(worldA, 'sq2');
+      const s3 = await mkYear(worldA, 'sq3');
+      const sB = await mkYear(worldB, 'sqb');
+      await deactivateAll();
+      const a1 = await post(tokA, s1.yearId);
+      const a2 = await post(tokA, s2.yearId);
+      const a3 = await post(tokA, s3.yearId);
+      check('per-school limit (default 2): a school\'s first two runs are accepted, the third gets 503', a1.status === 202 && a2.status === 202 && a3.status === 503 && a3.body.success === false, `${a1.status} ${a2.status} ${a3.status} ${a3.text.slice(0, 160)}`);
+      check('...with Retry-After, and a message with no counts that mentions only this school', typeof a3.headers['retry-after'] === 'string' && !/\d/.test(String(a3.body.message)) && /your school/i.test(String(a3.body.message)) && !/queue is full/i.test(String(a3.body.message)), `${a3.headers['retry-after']} ${a3.body.message}`);
+      check('...and the rejected request created nothing', (await prisma.timetableGenerationRun.count({ where: { academicYearId: s3.yearId } })) === 0);
+      const b1 = await post(tokB, sB.yearId);
+      check('another school is NOT affected by the first school being at its limit', b1.status === 202, `${b1.status} ${b1.text.slice(0, 160)}`);
+      const aActive = await prisma.timetableGenerationRun.findMany({ where: { academicYearId: s1.yearId }, select: { id: true } });
+      await prisma.$executeRaw`UPDATE "timetable_generation_runs" SET "status" = 'FAILED'::"TimetableRunStatus", "failureCode" = 'NOT_READY', "finishedAt" = now(), "leaseOwner" = NULL WHERE "id" = ${aActive[0]!.id}`;
+      const a3again = await post(tokA, s3.yearId);
+      check('when one of the school\'s runs finishes, its slot is free again (202)', a3again.status === 202, `${a3again.status}`);
+      process.env.SOLVER_SCHOOL_QUEUE_MAX = '1';
+      try {
+        await deactivateAll();
+        const e1 = await post(tokA, s1.yearId);
+        const e2 = await post(tokA, s2.yearId);
+        check('SOLVER_SCHOOL_QUEUE_MAX=1 lowers the per-school limit (second request 503)', e1.status === 202 && e2.status === 503, `${e1.status} ${e2.status}`);
+      } finally {
+        delete process.env.SOLVER_SCHOOL_QUEUE_MAX;
+        await deactivateAll();
+      }
     }
 
     // ===================================================================================================================

@@ -217,12 +217,14 @@ export async function stampLegacyPeriodTimes(versionId: string, configId: string
   await prisma.$executeRaw`UPDATE "timetable_versions" SET "periodTimes" = ${JSON.stringify(rows)}::jsonb, "periodTimesCapturedAt" = now() WHERE "id" = ${versionId}`;
 }
 
-export async function enqueueFor(world: World, year: SeededYear | string, over: { seed?: number; reproducible?: boolean; queueMax?: number; sections?: number } = {}) {
+export async function enqueueFor(world: World, year: SeededYear | string, over: { seed?: number; reproducible?: boolean; queueMax?: number; schoolQueueMax?: number; sections?: number } = {}) {
   const repo = new RunRepository(prisma);
   const yearId = typeof year === 'string' ? year : year.yearId;
   return repo.enqueue(
     { schoolId: world.schoolId, academicYearId: yearId, requestedById: world.adminId, options: { seed: over.seed ?? 1, reproducible: over.reproducible ?? false }, timeLimitSeconds: 10, workers: 2, sectionCount: over.sections ?? 3 },
-    over.queueMax ?? 10_000
+    over.queueMax ?? 10_000,
+    undefined,
+    over.schoolQueueMax ?? 10_000
   );
 }
 
@@ -246,7 +248,7 @@ export async function waitTerminal(id: string, timeoutMs = 60_000): Promise<RunR
 // Runner configuration and logging for tests
 // ---------------------------------------------------------------------------------------------------------------
 export const fastConfig = (over: Partial<RunnerConfig> = {}): RunnerConfig => ({
-  enabled: true, workers: 2, concurrency: 2, queueMax: 100, queueTtlMinutes: 30, leaseSeconds: 6, heartbeatSeconds: 1, heartbeatMaxFailures: 3,
+  enabled: true, workers: 2, concurrency: 2, queueMax: 100, schoolQueueMax: 100, queueTtlMinutes: 30, leaseSeconds: 6, heartbeatSeconds: 1, heartbeatMaxFailures: 3,
   tickSeconds: 1, maxAttempts: 2, shutdownGraceSeconds: 20, persistMaxRetries: 2, persistLockTimeoutSeconds: 5, maxDraftsPerYear: 20, ...over,
 });
 

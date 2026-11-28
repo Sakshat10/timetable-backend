@@ -285,7 +285,7 @@ if (want(5)) {
   check('SubprocessSolverClient.installationProblem reports a usable installation as null', realClient().installationProblem() === null);
 
   const crashRun = await fakeClient('crash3').solve(request(problem));
-  check('exit code 3: SOLVER_CRASHED naming the code and the meaning, with the stderr line', crashRun.attempt.kind === 'PROCESS_FAULT' && crashRun.attempt.code === 'SOLVER_CRASHED' && crashRun.attempt.message.includes('code 3') && crashRun.attempt.message.includes('internal error') && crashRun.attempt.message.includes('RuntimeError'));
+  check('exit code 3: SOLVER_CRASHED naming the code and the meaning, WITHOUT the stderr line (B-5)', crashRun.attempt.kind === 'PROCESS_FAULT' && crashRun.attempt.code === 'SOLVER_CRASHED' && crashRun.attempt.message.includes('code 3') && crashRun.attempt.message.includes('internal error') && !crashRun.attempt.message.includes('RuntimeError') && !/stderr/i.test(crashRun.attempt.message));
   check('exit code 3: exit code, stderr tail and failure code are in the diagnostics', crashRun.info.exitCode === 3 && crashRun.info.stderrTail.includes('Traceback') && crashRun.info.failureCode === 'SOLVER_CRASHED' && crashRun.info.timeout.killReason === null);
 
   const table: Array<[string, string, string]> = [

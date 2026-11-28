@@ -174,11 +174,6 @@ export function sanitizeText(text: string, maxChars: number): string {
   return cleaned.length <= maxChars ? cleaned : `${cleaned.slice(0, maxChars)}…`;
 }
 
-function lastLine(text: string, maxChars: number): string {
-  const lines = text.split('\n').map((l) => l.trim()).filter(Boolean);
-  return sanitizeText(lines[lines.length - 1] ?? '', maxChars);
-}
-
 // ---------------------------------------------------------------------------
 // Classification of a finished process (pure, so the whole matrix is testable without spawning anything)
 // ---------------------------------------------------------------------------
@@ -255,15 +250,15 @@ export function classifyProcessResult(input: ClassifyInput): Classification {
   if (input.killReason === 'TIMEOUT' || (input.unkillable && input.exitCode === null && input.signal === null)) {
     return { attempt: { kind: 'KILLED_BY_WATCHDOG' }, ...none };
   }
-  const detail = lastLine(input.stderrTail, 200);
-  const suffix = detail ? ` (last stderr line: ${detail})` : '';
+  // The solver's stderr is NEVER put in the message: this message is stored and returned by the API, and stderr can contain file paths
+  // and library internals (audit finding B-5). The bounded stderr tail stays in the operator-only diagnostics (hidden from the API).
   if (input.signal !== null) {
-    return { attempt: { kind: 'PROCESS_FAULT', code: 'SOLVER_CRASHED', message: sanitizeText(`The solver process was terminated by signal ${input.signal}${suffix}`, MAX_MESSAGE_CHARS) }, ...none };
+    return { attempt: { kind: 'PROCESS_FAULT', code: 'SOLVER_CRASHED', message: sanitizeText(`The solver process was terminated by signal ${input.signal}`, MAX_MESSAGE_CHARS) }, ...none };
   }
   if (input.exitCode !== null) {
     const meaning = EXIT_CODE_MEANING[input.exitCode];
     return {
-      attempt: { kind: 'PROCESS_FAULT', code: 'SOLVER_CRASHED', message: sanitizeText(`The solver exited with code ${input.exitCode}${meaning ? `: ${meaning}` : ''}${suffix}`, MAX_MESSAGE_CHARS) },
+      attempt: { kind: 'PROCESS_FAULT', code: 'SOLVER_CRASHED', message: sanitizeText(`The solver exited with code ${input.exitCode}${meaning ? `: ${meaning}` : ''}`, MAX_MESSAGE_CHARS) },
       ...none,
     };
   }

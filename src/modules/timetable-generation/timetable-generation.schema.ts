@@ -112,6 +112,15 @@ export function publicDiagnostics(value: unknown): unknown {
   return text.length <= MAX_TOTAL_CHARS ? clean : { truncated: true, preview: text.slice(0, 2_000) };
 }
 
+/**
+ * Runs that failed before the B-5 fix stored a message ending in "(last stderr line: ...)": the solver's raw stderr. Cut it off on read,
+ * so old rows are as safe as new ones. Then bound the length as before.
+ */
+export function publicFailureMessage(message: string | null): string {
+  const text = (message ?? 'The generation failed').replace(/\s*\(last stderr line:[\s\S]*$/, '');
+  return (text === '' ? 'The generation failed' : text).slice(0, 1_000);
+}
+
 const iso = (d: Date | null): string | null => (d ? d.toISOString() : null);
 
 export function toRunView(run: RunRecord): GenerationRunView {
@@ -142,7 +151,7 @@ export function toRunView(run: RunRecord): GenerationRunView {
     result,
     failure:
       run.status === 'FAILED'
-        ? { code: run.failureCode ?? 'INTERNAL_INCONSISTENCY', message: (run.failureMessage ?? 'The generation failed').slice(0, 1_000), diagnostics: publicDiagnostics(run.failureDiagnostics) }
+        ? { code: run.failureCode ?? 'INTERNAL_INCONSISTENCY', message: publicFailureMessage(run.failureMessage), diagnostics: publicDiagnostics(run.failureDiagnostics) }
         : null,
   };
 }

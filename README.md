@@ -79,9 +79,22 @@ All answers are `429` with `Retry-After`. Identities are keyed hashes; no addres
 | both auto-assign endpoints | 20 per school per 5 min (a range is at most 366 days) |
 | `POST /api/timetable-versions/:id/clone` | 10 per school per 10 min |
 | bulk creates and curriculum writes | 30 per school per 5 min |
+| `GET /api/timetable-versions?includeStaleness=true` | 60 per school per 5 min (the plain list is not limited); at most the 50 newest versions are assessed per request, older ones report `NOT_ASSESSED` |
 | all authenticated requests | 600 per school per minute, per process (in memory) |
 
 Behind a proxy set `TRUST_PROXY`, otherwise all users share the proxy's address. A fixed window can admit up to twice a limit across a window boundary.
+
+### List bounds
+
+Every school-scoped list returns at most 5 000 rows. A response that reaches that ceiling carries `X-Result-Truncated: true`. `GET /api/subjects`, `/api/teachers`,
+`/api/section-subject-teachers` and `/api/subject-requirements` also take `limit` (1-5000) and `offset` to read the rest in a stable order. The curriculum overview of an
+academic year with more than 5 000 grades, streams, sections or requirements is refused with 413. `GET /api/substitutions` already pages with `limit` (max 500) and `offset`.
+
+### Substitution reconciliation
+
+Reading or changing cover requests first reconciles them with the published timetable. The shared reads happen once per school (not once per absence), new requests are
+inserted in batches inside bounded transactions (3 000 rows each), simultaneous requests of one school share at most two reconciliations, and a reconciliation with nothing
+to do writes nothing. Across several API instances the per-school advisory lock still serialises them.
 
 Timetable generation has further optional settings (`SOLVER_*`, `GENERATION_*`); see [DEVELOPMENT.md](DEVELOPMENT.md).
 Never commit `.env`; it is git-ignored.

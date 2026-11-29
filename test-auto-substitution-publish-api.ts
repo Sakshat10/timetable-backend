@@ -150,7 +150,7 @@ async function main(): Promise<void> {
     const realTx = appPrisma.$transaction.bind(appPrisma);
     (substitutionService as any).afterPublish = async (...args: any[]) => {
       let calls = 0;
-      (appPrisma as any).$transaction = (...t: any[]) => { calls++; return calls >= 2 ? Promise.reject(new Error('simulated allocation failure')) : (realTx as any)(...t); }; // 1st = the reconciliation, 2nd = the allocation
+      (appPrisma as any).$transaction = (...t: any[]) => { calls++; return calls >= 3 ? Promise.reject(new Error('simulated allocation failure')) : (realTx as any)(...t); }; // 1st and 2nd = the reconciliation (its obsolete step and its create step, each a bounded transaction), 3rd = the allocation
       try { return await (realAfterPublish as any)(...args); } finally { (appPrisma as any).$transaction = realTx; }
     };
     let p3: Reply;

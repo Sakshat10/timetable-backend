@@ -2,6 +2,8 @@
 import 'dotenv/config';
 import { buildApp } from './app.js';
 import prisma from './config/database.js';
+import { getDefaultRateLimitStore } from './middleware/rate-limit.distributed.js';
+import { startRateLimitCleanup } from './middleware/rate-limit.store.js';
 import { createGenerationRunnerFromEnv } from './modules/timetable-generation/timetable-generation.runner.js';
 import { registerGenerationRunner } from './modules/timetable-generation/timetable-generation.runner-handle.js';
 
@@ -19,6 +21,9 @@ async function start() {
 
     // Build and start the server
     const app = await buildApp();
+
+    // Expired shared rate-limit counters are deleted in batches (safe on every instance at once)
+    startRateLimitCleanup(getDefaultRateLimitStore(), { onError: (error) => app.log.error({ event: 'rate_limit_cleanup_failed', err: error instanceof Error ? error.message : 'unknown error' }, 'rate-limit cleanup failed') });
 
     await app.listen({ port: PORT, host: HOST });
     console.log(`✓ Server listening on http://${HOST}:${PORT}`);

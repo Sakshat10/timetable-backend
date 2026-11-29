@@ -115,6 +115,19 @@ model SchoolSetupToken {
   @@map("school_setup_tokens")
 }
 
+// Shared fixed-window counters of the rate limiter, so a limit holds across several API instances. One row per (limiter, client or school).
+// "key" is "<limiter name>:<keyed hash of the identifier>": no raw IP address, email, school id or token is ever stored. The row is created,
+// incremented and reset by ONE atomic upsert (see src/middleware/rate-limit.store.ts); expired rows are deleted in batches. The CHECK
+// constraints are in the migration SQL (Prisma cannot express them).
+model RateLimitCounter {
+  key       String   @id
+  count     Int
+  expiresAt DateTime @db.Timestamptz(3)
+
+  @@index([expiresAt])
+  @@map("rate_limit_counters")
+}
+
 model AdminSession {
   id           String   @id @default(uuid())
   adminId      String

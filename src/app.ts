@@ -4,6 +4,8 @@ import cookie from '@fastify/cookie';
 import { globalErrorHandler } from './middleware/error-handler.js';
 import { registerSwagger } from './config/swagger.js';
 import { parseTrustProxy, resolveCookieSecret, resolveSetupTokenTtlHours, toFastifyTrustProxy } from './config/security.js';
+import { resolveMemoryStoreSettings } from './config/rate-limit.js';
+import { configureMemoryStore } from './middleware/rate-limit.middleware.js';
 import { schoolRoutes } from './modules/school/school.routes.js';
 import { adminRoutes } from './modules/admin/admin.routes.js';
 import { academicYearRoutes } from './modules/academic-year/academic-year.routes.js';
@@ -36,6 +38,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   const cookieSecret = resolveCookieSecret(env);
   const trustProxy = parseTrustProxy(env.TRUST_PROXY);
   resolveSetupTokenTtlHours(env); // fail fast on an invalid SETUP_TOKEN_TTL_HOURS
+  configureMemoryStore(resolveMemoryStoreSettings(env)); // fail fast on an invalid in-memory rate-limit setting
 
   const app = Fastify({
     logger: {

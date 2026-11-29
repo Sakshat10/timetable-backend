@@ -91,7 +91,7 @@ async function main(): Promise<void> {
   {
     const call = async (limiter: ReturnType<typeof createRateLimiter>, ip: string): Promise<number> => {
       let status = 200;
-      const reply = { status(code: number) { status = code; return this; }, send() { return this; } };
+      const reply = { header() { return this; }, status(code: number) { status = code; return this; }, send() { return this; } };
       await limiter({ ip } as never, reply as never);
       return status;
     };

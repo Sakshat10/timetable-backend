@@ -1,7 +1,7 @@
 import { type FastifyInstance } from 'fastify';
 import { schoolController } from './school.controller.js';
 import { authMiddleware } from '../../middleware/auth.middleware.js';
-import { schoolCreationRateLimiter } from '../../middleware/rate-limit.middleware.js';
+import { schoolCreationRateLimiter } from '../../middleware/auth-rate-limits.js';
 import { type CreateSchoolInput, type GetSchoolParams } from './school.schema.js';
 
 export async function schoolRoutes(app: FastifyInstance): Promise<void> {

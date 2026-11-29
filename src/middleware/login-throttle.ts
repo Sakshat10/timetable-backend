@@ -1,13 +1,17 @@
 import { type FastifyReply, type FastifyRequest } from 'fastify';
-import { counterKey, getDefaultRateLimitStore, handleStoreFailure, ipIdentity, sendTooManyRequests } from './rate-limit.distributed.js';
+import { counterKey, getDefaultRateLimitStore, handleStoreFailure, ipIdentity } from './rate-limit.distributed.js';
 import { type RateLimitStore } from './rate-limit.store.js';
 
 // ---------------------------------------------------------------------------
 // Login throttling (shared PostgreSQL counters, so it holds across API instances). Two independent protections:
 //
 // 1. PER CLIENT ADDRESS: at most 20 FAILED logins per 15 minutes. Only failures count: the attempt RESERVES one unit before the password is checked
-//    (atomic, so a burst of parallel guesses cannot all slip through before any failure is recorded), and a SUCCESSFUL login gives it back. A client at the
-//    limit gets 429 + Retry-After and its password is not even checked. Many users behind one NAT who log in successfully never use the allowance.
+//    (atomic, so a burst of parallel guesses cannot all slip through before any failure is recorded), and a SUCCESSFUL login gives it back.
+//    A client past the limit is NOT refused up front: its credentials are still VERIFIED. A correct password signs in (and gives its unit back); a wrong one is
+//    answered 429 + Retry-After instead of 401. So an attacker sharing a NAT with a school can never stop that school's admins from signing in.
+//    COST: past the limit every attempt still pays for a password verification (scrypt/bcrypt CPU) and an account lookup, so the limit no longer saves
+//    that work; it only caps how many guesses can ever be answered "wrong password" with a 401. Volume protection for that cost is the general request
+//    ceiling and the proxy, not this limiter.
 //
 // 2. PER ACCOUNT: a progressive DELAY after wrong passwords. The key is a purpose-separated HMAC of the normalized (schoolId, email); it is a throttling
 //    key only, never an authorization decision, and no raw identifier is stored or logged. The rules are chosen so that this can never be turned into
@@ -53,6 +57,8 @@ export function createLoginThrottle(options: LoginThrottleOptions = {}) {
   const sleep = options.sleep ?? realSleep;
   /** The address counter this request reserved a unit on (set by the gate, consumed by exactly one outcome). */
   const reserved = new WeakMap<FastifyRequest, string>();
+  /** Requests whose address was already past the limit when they arrived: a wrong password answers 429 (value = Retry-After seconds). */
+  const overLimit = new WeakMap<FastifyRequest, number>();
 
   const bookkeeping = async (request: FastifyRequest, event: string, work: () => Promise<unknown>): Promise<void> => {
     try {
@@ -64,7 +70,7 @@ export function createLoginThrottle(options: LoginThrottleOptions = {}) {
   };
 
   return {
-    /** preHandler of POST /admin/login: reserve one unit of the client's failure allowance, or refuse. */
+    /** preHandler of POST /admin/login: reserve one unit of the client's failure allowance. Past the limit the request still continues (see above). */
     async gate(request: FastifyRequest, reply: FastifyReply): Promise<void> {
       const key = counterKey(LOGIN_IP_LIMITER, ipIdentity(request));
       let state;
@@ -74,11 +80,13 @@ export function createLoginThrottle(options: LoginThrottleOptions = {}) {
         handleStoreFailure(request, reply, LOGIN_IP_LIMITER, 'closed', error);
         return;
       }
-      if (state.count > LOGIN_IP_MAX_FAILURES) {
-        sendTooManyRequests(reply, state.retryAfterSeconds);
-        return;
-      }
       reserved.set(request, key);
+      if (state.count > LOGIN_IP_MAX_FAILURES) overLimit.set(request, state.retryAfterSeconds);
+    },
+
+    /** After a failure: the Retry-After to answer with (429) when the client was already past its limit, else undefined (answer the normal 401). */
+    refusalRetryAfter(request: FastifyRequest): number | undefined {
+      return overLimit.get(request);
     },
 
     /** The login succeeded: give the unit back and clear the account's failure state. */

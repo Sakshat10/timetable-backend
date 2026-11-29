@@ -3,6 +3,7 @@ import { adminService } from './admin.service.js';
 import { registerAdminSchema, loginAdminSchema, createAdminSchema, type RegisterAdminInput, type LoginAdminInput, type CreateAdminInput } from './admin.schema.js';
 import { AppError, handleError } from '../../utils/errors.js';
 import { loginThrottle } from '../../middleware/auth-rate-limits.js';
+import { sendTooManyRequests } from '../../middleware/rate-limit.distributed.js';
 import { sessionCookieAttributes } from '../../config/security.js';
 import { type ApiSuccessResponse } from '../../types/api.js';
 import { type Admin } from '@prisma/client';
@@ -94,8 +95,15 @@ export class AdminController {
 
       reply.status(200).send(response);
     } catch (error) {
-      if (identity && error instanceof AppError && error.statusCode === 401) await loginThrottle.recordFailure(request, identity.schoolId, identity.email);
-      else await loginThrottle.recordNoVerdict(request);
+      if (identity && error instanceof AppError && error.statusCode === 401) {
+        await loginThrottle.recordFailure(request, identity.schoolId, identity.email);
+        // A wrong password from an address already past its failure limit gets the 429 (the password WAS verified; a correct one never reaches here)
+        const retryAfter = loginThrottle.refusalRetryAfter(request);
+        if (retryAfter !== undefined) {
+          sendTooManyRequests(reply, retryAfter);
+          return;
+        }
+      } else await loginThrottle.recordNoVerdict(request);
       handleError(error, reply);
     }
   }

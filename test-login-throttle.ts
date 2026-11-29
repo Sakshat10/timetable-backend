@@ -150,14 +150,47 @@ async function main(): Promise<void> {
       statuses = [];
       for (let i = 0; i < LOGIN_IP_MAX_FAILURES; i++) statuses.push((await post('/api/admin/login', { schoolId: schoolA.id, email: `u${i}-${RUN}@lthr.test`, password: WRONG }, ip3)).status);
       check('20 failed logins from one address are all answered normally (401)', statuses.every((s) => s === 401), statuses.join());
-      const blocked = await post('/api/admin/login', { schoolId: schoolA.id, email: emails.ok, password: PASSWORD }, ip3);
-      check('the 21st attempt is refused with 429 (even with the CORRECT password: the address has used its failure allowance)', blocked.status === 429, `${blocked.status} ${blocked.text}`);
+      const blocked = await post('/api/admin/login', { schoolId: schoolA.id, email: emails.ok, password: WRONG }, ip3);
+      check('the 21st attempt, with a WRONG password, is answered 429 (the address has used its failure allowance)', blocked.status === 429, `${blocked.status} ${blocked.text}`);
       check('...the 429 body is exactly the existing envelope', blocked.text === JSON.stringify({ success: false, message: 'Too many requests. Please try again later.' }), blocked.text);
       const ra = Number(blocked.headers['retry-after']);
       check('...and Retry-After is the remaining window (about 15 minutes: 890..900 s)', ra >= 890 && ra <= 900, String(blocked.headers['retry-after']));
       check('...no session cookie and no rate-limit headers are sent', blocked.cookies.length === 0 && !Object.keys(blocked.headers).some((h) => /ratelimit/i.test(h)));
+      track(schoolA.id, emails.ok);
+      const good = await post('/api/admin/login', { schoolId: schoolA.id, email: emails.ok, password: PASSWORD }, ip3);
+      check('the CORRECT password from the same address, past the limit, still SIGNS IN (200 with a session cookie)', good.status === 200 && good.cookies.some((c) => c.name === 'session_token' && c.value.length > 0), `${good.status} ${good.text}`);
+      check('...the success gave its unit back: the counter is not raised by it (21 after the wrong 21st: the correct one reserved a unit and gave it back)', (await ipCount(ip3)) === 21, String(await ipCount(ip3)));
+      const again = await post('/api/admin/login', { schoolId: schoolA.id, email: emails.ok, password: WRONG }, ip3);
+      check('...a wrong password afterwards is still 429 (the limit was not removed)', again.status === 429 && Number(again.headers['retry-after']) > 0, `${again.status}`);
       const other = await login(schoolA.id, emails.ok, PASSWORD);
       check('another client address is not affected (the correct password works)', other.status === 200);
+    }
+
+    // ===============================================================================================================
+    section('B2. Past the address limit: credentials are still verified');
+    {
+      const ip = nextIp();
+      for (let i = 0; i < LOGIN_IP_MAX_FAILURES; i++) await post('/api/admin/login', { schoolId: schoolA.id, email: `p${i}-${RUN}@lthr.test`, password: WRONG }, ip);
+      check('20 incorrect attempts consumed the allowance (counter 20)', (await ipCount(ip)) === 20, String(await ipCount(ip)));
+      // parallel: 1 correct among 11 wrong, all past the limit
+      track(schoolA.id, emails.ok);
+      const par = await Promise.all([
+        ...Array.from({ length: 11 }, (_, i) => post('/api/admin/login', { schoolId: schoolA.id, email: `q${i}-${RUN}@lthr.test`, password: WRONG }, ip)),
+        post('/api/admin/login', { schoolId: schoolA.id, email: emails.ok, password: PASSWORD }, ip),
+      ]);
+      const wrongs = par.slice(0, 11);
+      check('parallel past the limit: every wrong password is 429 (none can be answered 401, i.e. the counter cannot be bypassed)', wrongs.every((r) => r.status === 429), wrongs.map((r) => r.status).join());
+      check('...and the one correct password among them signs in (200 + cookie)', par[11]!.status === 200 && par[11]!.cookies.length > 0, String(par[11]!.status));
+      const b2 = `b2-${RUN}@lthr.test`;
+      await mkAdmin(schoolA.id, b2); await mkAdmin(schoolB.id, b2); track(schoolA.id, b2); track(schoolB.id, b2);
+      // no enumeration and no identity leak when two schools share this address: same status, body and header names for known, unknown and other-school accounts
+      const known = await post('/api/admin/login', { schoolId: schoolA.id, email: b2, password: WRONG }, ip);
+      const otherSchool = await post('/api/admin/login', { schoolId: schoolB.id, email: b2, password: WRONG }, ip);
+      const unknown = await post('/api/admin/login', { schoolId: schoolA.id, email: `ghost-${RUN}@lthr.test`, password: WRONG }, ip);
+      const shape = (r: Reply): string => `${r.status} ${r.text} ${Object.keys(r.headers).filter((h) => !['date', 'retry-after', 'x-request-id'].includes(h)).sort().join()}`;
+      check('known account, same email in another school, and unknown account: identical 429 (status, body, headers)', shape(known) === shape(otherSchool) && shape(known) === shape(unknown) && known.status === 429, `${shape(known)} | ${shape(otherSchool)} | ${shape(unknown)}`);
+      const goodB = await post('/api/admin/login', { schoolId: schoolB.id, email: b2, password: PASSWORD }, ip);
+      check('school B\'s admin, from the same exhausted address, signs in with the correct password', goodB.status === 200, String(goodB.status));
     }
 
     // ===============================================================================================================
@@ -275,9 +308,11 @@ async function main(): Promise<void> {
       const first = await Promise.all([...attempts(12, 'local', 'x'), ...attempts(8, 'remote', 'y')]);
       check('12 failures through this process and 8 through the other: all answered (401), 20 used in total', first.every((r) => r.status === 401), first.map((r) => r.status).join());
       check('the shared counter says 20', (await ipCount(ip)) === 20, String(await ipCount(ip)));
-      const a = await post('/api/admin/login', { schoolId: schoolA.id, email: emails.ok, password: PASSWORD }, ip);
-      const b = await remotePost(remote, '/api/admin/login', { schoolId: schoolA.id, email: emails.ok, password: PASSWORD }, ip);
-      check('the 21st attempt is refused by BOTH processes (429, with the exact body and a Retry-After)', a.status === 429 && b.status === 429 && b.text === a.text && Number(b.headers['retry-after']) > 800, `${a.status} ${b.status}`);
+      const a = await post('/api/admin/login', { schoolId: schoolA.id, email: emails.ok, password: WRONG }, ip);
+      const b = await remotePost(remote, '/api/admin/login', { schoolId: schoolA.id, email: emails.ok, password: WRONG }, ip);
+      check('the 21st wrong password is answered 429 by BOTH processes (the exact body and a Retry-After)', a.status === 429 && b.status === 429 && b.text === a.text && Number(b.headers['retry-after']) > 800, `${a.status} ${b.status}`);
+      const bGood = await remotePost(remote, '/api/admin/login', { schoolId: schoolA.id, email: emails.ok, password: PASSWORD }, ip);
+      check('...and the CORRECT password through the other process still signs in', bGood.status === 200, `${bGood.status}`);
 
       // concurrency: 30 parallel failures, split across the processes, one address: EXACTLY 20 are processed, 10 are refused
       const ip2 = nextIp();
@@ -311,6 +346,29 @@ async function main(): Promise<void> {
     }
 
     // ===============================================================================================================
+    section('H2. School creation: 3 per client address per 24 hours, shared by both processes');
+    {
+      const ip = nextIp();
+      const body = (n: number) => ({ name: `LTHR school ${n}`, code: `LTHRSC${RUN}N${n}`.toUpperCase(), schoolType: 'PRIMARY' });
+      const r1 = await post('/api/schools', body(1), ip);
+      const r2 = await remotePost(remote!, '/api/schools', body(2), ip);
+      const r3 = await post('/api/schools', body(3), ip);
+      check('three creations from one address, spread over both processes, all succeed (201)', [r1, r2, r3].every((r) => r.status === 201), `${r1.status} ${r2.status} ${r3.status} ${r1.text.slice(0, 120)}`);
+      const r4 = await remotePost(remote!, '/api/schools', body(4), ip);
+      const r5 = await post('/api/schools', body(5), ip);
+      check('the 4th and 5th (through either process) are 429 with the exact existing body', r4.status === 429 && r5.status === 429 && r4.text === JSON.stringify({ success: false, message: 'Too many requests. Please try again later.' }) && r5.text === r4.text, `${r4.status} ${r5.status} ${r4.text}`);
+      const ra = Number(r4.headers['retry-after']);
+      check('...Retry-After is about 24 hours (86 300..86 400 s)', ra > 86_300 && ra <= 86_400, String(r4.headers['retry-after']));
+      check('...and refused requests created no school', (await prisma.school.count({ where: { code: { in: [body(4).code, body(5).code] } } })) === 0);
+      check('the counter holds no raw address and the key is "school-creation:<32 hex>"', (await prisma.$queryRaw<Array<{ key: string }>>`SELECT "key" FROM "rate_limit_counters" WHERE "key" = ${counterKey('school-creation', `ip:${ip}`)}`).length === 1 && !JSON.stringify(r4).includes('school-creation:'));
+      const other = await post('/api/schools', body(6), nextIp());
+      check('another address is not affected', other.status === 201, `${other.status}`);
+      const par = nextIp();
+      const burst = await Promise.all(Array.from({ length: 8 }, (_, i) => (i % 2 === 0 ? post : (u: string, b: unknown, a: string) => remotePost(remote!, u, b, a))('/api/schools', body(10 + i), par)));
+      check('8 PARALLEL creations across both processes from one address: exactly 3 succeed, 5 are 429', burst.filter((r) => r.status === 201).length === 3 && burst.filter((r) => r.status === 429).length === 5, burst.map((r) => r.status).join());
+    }
+
+    // ===============================================================================================================
     section('I. Store outage: fail CLOSED');
     remoteDown = await startRemote(true);
     {
@@ -324,6 +382,8 @@ async function main(): Promise<void> {
       check('a wrong password is also 503 (the answer never depends on the password while the limit cannot be enforced)', wrong.status === 503 && wrong.text === good.text);
       const reg = await remotePost(remoteDown, '/api/admin/register', { schoolId: schoolA.id, setupToken: `stk_${'c'.repeat(43)}`, name: 'Reg Test', email: `rd-${RUN}@lthr.test`, password: PASSWORD }, ip);
       check('registration fails closed too (503)', reg.status === 503, `${reg.status} ${reg.text}`);
+      const sch = await remotePost(remoteDown, '/api/schools', { name: 'LTHR down', code: `LTHRSC${RUN}DOWN`.toUpperCase(), schoolType: 'PRIMARY' }, ip);
+      check('school creation fails closed too (503, generic body) and creates no school', sch.status === 503 && !/ECONN|store|down|database/i.test(sch.text) && (await prisma.school.count({ where: { code: `LTHRSC${RUN}DOWN`.toUpperCase() } })) === 0, `${sch.status} ${sch.text}`);
       await new Promise((r) => setTimeout(r, 300));
       const logs = remoteDown.output();
       check('the outage is logged as a structured event with the limiter name', /rate_limit_store_unavailable/.test(logs) && /login-ip/.test(logs) && /registration/.test(logs));
@@ -373,7 +433,7 @@ async function main(): Promise<void> {
     const keys = [...usedIps.map((ip) => counterKey('login-ip', `ip:${ip}`)), ...usedIps.map((ip) => counterKey('registration', `ip:${ip}`)), ...accountsUsed.map((a) => counterKey('login-account', accountIdentity(a.schoolId, a.email)))];
     let removedCounters = 0;
     for (const key of keys) removedCounters += await prisma.$executeRaw`DELETE FROM "rate_limit_counters" WHERE "key" = ${key}`;
-    await prisma.school.deleteMany({ where: { id: { in: [schoolA.id, schoolB.id] } } });
+    await prisma.school.deleteMany({ where: { OR: [{ id: { in: [schoolA.id, schoolB.id] } }, { code: { startsWith: `LTHRSC${RUN}`.toUpperCase() } }] } });
     const left = await prisma.school.count({ where: { code: { startsWith: `LTHR_${RUN}`.toUpperCase() } } });
     console.log(`\n  cleanup: ${removedCounters} test counters and 2 test schools removed (schools remaining: ${left})`);
     if (left !== 0) fail++;

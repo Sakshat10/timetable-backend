@@ -29,9 +29,9 @@ async function main(): Promise<void> {
     };
   });
 
-  app.get('/__boom', async () => { throw new Error('boom secret /src/x.ts:1'); });
-  app.get('/__502', async () => { const e = new Error('upstream secret detail') as Error & { statusCode: number }; e.statusCode = 502; throw e; });
-  app.get('/__422', async () => { const e = new Error('custom 4xx message') as Error & { statusCode: number; code: string }; e.statusCode = 422; e.code = 'CUSTOM'; throw e; });
+  app.get('/__boom', { config: { public: true } }, async () => { throw new Error('boom secret /src/x.ts:1'); });
+  app.get('/__502', { config: { public: true } }, async () => { const e = new Error('upstream secret detail') as Error & { statusCode: number }; e.statusCode = 502; throw e; });
+  app.get('/__422', { config: { public: true } }, async () => { const e = new Error('custom 4xx message') as Error & { statusCode: number; code: string }; e.statusCode = 422; e.code = 'CUSTOM'; throw e; });
   const original = adminService.validateSession.bind(adminService);
   (adminService as unknown as { validateSession: () => Promise<never> }).validateSession = async () => {
     throw new Error('Invalid `this.db.adminSession.findUnique()` invocation in /src/modules/admin/admin.service.ts:132:48');
@@ -47,9 +47,9 @@ async function main(): Promise<void> {
       check('a thrown Error → 500 with the standard generic envelope and nothing else', boom.statusCode === 500 && boom.body === GENERIC, boom.body);
       const bad = await send({ method: 'GET', url: '/__502' });
       check('a thrown error with statusCode 502 keeps its status, with the generic body', bad.statusCode === 502 && bad.body === GENERIC, bad.body);
-      const me = await send({ method: 'GET', url: '/api/admin/me', headers: { cookie: 'session_token=abc' } });
+      const me = await send({ method: 'GET', url: '/api/admin/me', headers: { cookie: 'session_token=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' } });
       check('session validation failing (database outage) on an authenticated route → generic 500, no Prisma message or file path', me.statusCode === 500 && me.body === GENERIC && !LEAK.test(me.body), me.body);
-      const teachers = await send({ method: 'GET', url: '/api/teachers', headers: { cookie: 'session_token=abc' } });
+      const teachers = await send({ method: 'GET', url: '/api/teachers', headers: { cookie: 'session_token=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' } });
       check('the same on another authenticated route (/api/teachers)', teachers.statusCode === 500 && teachers.body === GENERIC, teachers.body);
       check('responses are JSON', String(me.headers['content-type']).startsWith('application/json'));
     }

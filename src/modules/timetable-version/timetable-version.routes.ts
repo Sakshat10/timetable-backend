@@ -1,5 +1,6 @@
 import { type FastifyInstance, type FastifySchemaCompiler } from 'fastify';
 import { timetableVersionController } from './timetable-version.controller.js';
+import { cloneLimiter } from '../../middleware/operation-limits.js';
 import { authMiddleware } from '../../middleware/auth.middleware.js';
 import { DAYS_OF_WEEK, SOLUTION_SOURCES, SOLVER_STATUSES, VERSION_STATUSES, type ListVersionsQuery, type LocksBody, type MoveBody, type CloneBodyInput, type PublishBody, type TimetableViewQueryInput, type VersionParams } from './timetable-version.schema.js';
 
@@ -263,7 +264,8 @@ export async function timetableVersionRoutes(app: FastifyInstance): Promise<void
       },
     },
     validatorCompiler: deferToZodValidator,
-    preHandler: authMiddleware,
+    preHandler: [authMiddleware, cloneLimiter.preHandler],
+    onResponse: cloneLimiter.onResponse,
     handler: timetableVersionController.clone.bind(timetableVersionController),
   });
 

@@ -22,7 +22,7 @@ import { REPO_ROOT, resolveSolverClientConfig, SubprocessSolverClient, type Solv
 import { validateEntries } from './src/modules/timetable-generation/timetable-generation.validator.js';
 import { type TimetableEntryRow } from './src/modules/timetable-generation/timetable-generation.contracts.js';
 import {
-  assertQueueIsEmpty, captureLogger, createWorld, destroyWorld, EXISTING_TABLES, fastConfig, fingerprint, getRun, newTableCounts, prisma, rawPrisma,
+  assertQueueIsEmpty, captureLogger, resetGenerationLimits, createWorld, destroyWorld, EXISTING_TABLES, fastConfig, fingerprint, getRun, newTableCounts, prisma, rawPrisma,
   ScriptedSolver, seedYear, solution, waitFor, waitTerminal, type SeededYear, type World,
 } from './test-fixtures/timetable-generation/runner-test-kit.js';
 
@@ -54,6 +54,7 @@ async function main(): Promise<void> {
 
   interface Reply { status: number; body: Record<string, any>; headers: Record<string, any>; text: string }
   const call = async (method: 'GET' | 'POST' | 'DELETE', url: string, cookie: string | null, payload?: unknown): Promise<Reply> => {
+    if (method === 'POST' && url === '/api/timetable-generations') await resetGenerationLimits();
     const res = await app.inject({
       method, url, ...(cookie ? { headers: { cookie: `session_token=${cookie}` } } : {}),
       ...(payload !== undefined ? { payload: payload as object } : {}),

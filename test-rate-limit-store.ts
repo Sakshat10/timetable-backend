@@ -106,6 +106,7 @@ async function main(): Promise<void> {
     // ===============================================================================================================
     section('D. Cleanup');
     {
+      while ((await store1.cleanupExpired(1000)) > 0) { /* start from a table with no expired rows left by other tests */ }
       const live = k('cl-live');
       await store1.hit(live, 600_000);
       for (let i = 0; i < 25; i++) await prisma.$executeRaw`INSERT INTO "rate_limit_counters" ("key","count","expiresAt") VALUES (${k(`cl-old-${i}`)}, 3, now() - interval '1 minute')`;
@@ -147,8 +148,8 @@ async function main(): Promise<void> {
     {
       const app = Fastify({ logger: false });
       apps.push(app);
-      app.post('/by-ip', { preHandler: createDistributedRateLimiter({ name: k('ip'), max: 3, windowMs: 60_000, identify: (r) => `ip:${r.ip}`, store: store1 }) }, async () => ({ ok: true }));
-      app.post('/by-header', { preHandler: createDistributedRateLimiter({ name: k('hdr'), max: 2, windowMs: 60_000, identify: (r) => `school:${r.headers['x-test-school']}`, store: store1 }) }, async () => ({ ok: true }));
+      app.post('/by-ip', { config: { public: true }, preHandler: createDistributedRateLimiter({ name: k('ip'), max: 3, windowMs: 60_000, identify: (r) => `ip:${r.ip}`, store: store1 }) }, async () => ({ ok: true }));
+      app.post('/by-header', { config: { public: true }, preHandler: createDistributedRateLimiter({ name: k('hdr'), max: 2, windowMs: 60_000, identify: (r) => `school:${r.headers['x-test-school']}`, store: store1 }) }, async () => ({ ok: true }));
       const hit = (url: string, ip: string, headers: Record<string, string> = {}) => app.inject({ method: 'POST', url, remoteAddress: ip, headers });
       const codes: number[] = [];
       let last = await hit('/by-ip', '203.0.113.1');
@@ -177,7 +178,7 @@ async function main(): Promise<void> {
       const limiter = (store: RateLimitStore) => createDistributedRateLimiter({ name, max: 10, windowMs: 60_000, identify: () => 'ip:198.51.100.77', store });
       const mk = async (store: RateLimitStore): Promise<FastifyInstance> => {
         const app = Fastify({ logger: false });
-        app.post('/x', { preHandler: limiter(store) }, async () => ({ ok: true }));
+        app.post('/x', { config: { public: true }, preHandler: limiter(store) }, async () => ({ ok: true }));
         await app.ready();
         apps.push(app);
         return app;
@@ -199,7 +200,7 @@ async function main(): Promise<void> {
       const i2 = await buildApp({ env });
       apps.push(i1, i2);
       const name = k('app');
-      const mkLimited = (app: FastifyInstance, store: RateLimitStore): void => { app.post('/__d', { preHandler: createDistributedRateLimiter({ name, max: 4, windowMs: 60_000, identify: (r) => `ip:${r.ip}`, store }) }, async () => ({ ok: true })); };
+      const mkLimited = (app: FastifyInstance, store: RateLimitStore): void => { app.post('/__d', { config: { public: true }, preHandler: createDistributedRateLimiter({ name, max: 4, windowMs: 60_000, identify: (r) => `ip:${r.ip}`, store }) }, async () => ({ ok: true })); };
       mkLimited(i1, store1); mkLimited(i2, store2);
       const codes: number[] = [];
       for (let n = 0; n < 6; n++) codes.push((await (n % 2 ? i2 : i1).inject({ method: 'POST', url: '/__d', remoteAddress: '203.0.113.90' })).statusCode);
@@ -213,7 +214,7 @@ async function main(): Promise<void> {
       const make = (store: RateLimitStore, policy?: 'closed' | 'open', timeoutMs?: number): FastifyInstance => {
         const app = Fastify({ logger: false });
         app.addHook('onRequest', async (request) => { (request.log as unknown as { error: (o: Record<string, unknown>) => void }).error = (o) => { logged.push(o); }; });
-        app.post('/x', { preHandler: createDistributedRateLimiter({ name: k('out'), max: 5, windowMs: 60_000, identify: (r) => `ip:${r.ip}`, store, onStoreError: policy, timeoutMs }) }, async () => ({ ok: true }));
+        app.post('/x', { config: { public: true }, preHandler: createDistributedRateLimiter({ name: k('out'), max: 5, windowMs: 60_000, identify: (r) => `ip:${r.ip}`, store, onStoreError: policy, timeoutMs }) }, async () => ({ ok: true }));
         apps.push(app);
         return app;
       };
@@ -317,7 +318,7 @@ async function main(): Promise<void> {
       apps.push(app);
       app.addHook('onRequest', async (request) => { (request.log as unknown as { error: (o: Record<string, unknown>) => void }).error = (o) => { logged.push(o); }; });
       const jammed = new PostgresRateLimitStore({ $queryRaw: () => new Promise(() => undefined), $executeRaw: () => new Promise(() => undefined) } as never, { timeoutMs: 30, maxInFlight: 1, maxWaiting: 0 });
-      app.post('/x', { preHandler: createDistributedRateLimiter({ name: k('jam'), max: 5, windowMs: 60_000, identify: (r) => `ip:${r.ip}`, store: jammed }) }, async () => ({ ok: true }));
+      app.post('/x', { config: { public: true }, preHandler: createDistributedRateLimiter({ name: k('jam'), max: 5, windowMs: 60_000, identify: (r) => `ip:${r.ip}`, store: jammed }) }, async () => ({ ok: true }));
       const first = await app.inject({ method: 'POST', url: '/x', remoteAddress: '203.0.113.50' });
       const second = await app.inject({ method: 'POST', url: '/x', remoteAddress: '203.0.113.51' });
       check('through the limiter: the stalled call and the refused (overloaded) call both fail CLOSED with 503', first.statusCode === 503 && second.statusCode === 503 && !second.body.includes('"ok"'));
@@ -353,7 +354,7 @@ async function main(): Promise<void> {
     {
       const app = Fastify({ logger: false });
       apps.push(app);
-      app.post('/x', { preHandler: createDistributedRateLimiter({ name: k('id'), max: 5, windowMs: 60_000, identify: () => { throw new Error('no identity'); }, store: store1 }) }, async () => ({ ok: true }));
+      app.post('/x', { config: { public: true }, preHandler: createDistributedRateLimiter({ name: k('id'), max: 5, windowMs: 60_000, identify: () => { throw new Error('no identity'); }, store: store1 }) }, async () => ({ ok: true }));
       const res = await app.inject({ method: 'POST', url: '/x' });
       check('a limiter that cannot determine WHO is limited never lets the request through (500, not 200)', res.statusCode === 500);
     }

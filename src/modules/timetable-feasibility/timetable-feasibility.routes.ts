@@ -1,5 +1,6 @@
 import { type FastifyInstance, type FastifySchemaCompiler } from 'fastify';
 import { timetableFeasibilityController } from './timetable-feasibility.controller.js';
+import { feasibilityLimiter } from '../../middleware/operation-limits.js';
 import { authMiddleware } from '../../middleware/auth.middleware.js';
 import { ERROR_CODES, WARNING_CODES, type FeasibilityQueryBody } from './timetable-feasibility.schema.js';
 
@@ -203,7 +204,8 @@ export async function timetableFeasibilityRoutes(app: FastifyInstance): Promise<
       },
     },
     validatorCompiler: deferToZodValidator,
-    preHandler: authMiddleware,
+    preHandler: [authMiddleware, feasibilityLimiter.preHandler],
+    onResponse: feasibilityLimiter.onResponse,
     handler: timetableFeasibilityController.checkFeasibility.bind(timetableFeasibilityController),
   });
 }

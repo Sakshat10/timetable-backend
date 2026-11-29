@@ -1,3 +1,4 @@
+import { DEFAULT_SCHOOL_CEILING, type SchoolCeilingSettings } from '../middleware/school-ceiling.js';
 import { type MemoryStoreSettings, DEFAULT_MEMORY_STORE_SETTINGS } from '../middleware/rate-limit.middleware.js';
 
 // ---------------------------------------------------------------------------
@@ -6,6 +7,7 @@ import { type MemoryStoreSettings, DEFAULT_MEMORY_STORE_SETTINGS } from '../midd
 //
 //   RATE_LIMIT_MAX_ENTRIES                 counters kept in memory (one per limiter and client): 1000..1000000, default 50000
 //   RATE_LIMIT_CLEANUP_INTERVAL_SECONDS    how often expired counters are removed: 1..3600, default 60
+//   RATE_LIMIT_SCHOOL_REQUESTS_PER_MINUTE  general ceiling of authenticated requests per school per minute, per API process: 60..100000, default 600
 // ---------------------------------------------------------------------------
 export const MIN_MEMORY_ENTRIES = 1_000;
 export const MAX_MEMORY_ENTRIES = 1_000_000;
@@ -29,4 +31,10 @@ export function resolveMemoryStoreSettings(env: Record<string, string | undefine
     maxEntries: entries ?? DEFAULT_MEMORY_STORE_SETTINGS.maxEntries,
     cleanupIntervalMs: (seconds ?? DEFAULT_MEMORY_STORE_SETTINGS.cleanupIntervalMs / 1000) * 1000,
   };
+}
+
+export function resolveSchoolCeiling(source: Record<string, string | undefined>): SchoolCeilingSettings {
+  const perMinute = wholeNumber(source.RATE_LIMIT_SCHOOL_REQUESTS_PER_MINUTE, 'RATE_LIMIT_SCHOOL_REQUESTS_PER_MINUTE');
+  if (perMinute !== undefined && (perMinute < 60 || perMinute > 100_000)) throw new Error('RATE_LIMIT_SCHOOL_REQUESTS_PER_MINUTE must be between 60 and 100000');
+  return { ...DEFAULT_SCHOOL_CEILING, max: perMinute ?? DEFAULT_SCHOOL_CEILING.max };
 }

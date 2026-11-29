@@ -16,6 +16,14 @@ import type { SolverAttempt } from '../../src/modules/timetable-generation/timet
 
 /** The unwrapped client: hand THIS to the code under test (runner, repository, persistence) so its real behaviour is exercised. */
 export const rawPrisma = rawPrismaClient;
+/**
+ * Tests that start MANY expensive operations as one admin/school (far beyond the production allowances) clear the operation counters of the disposable
+ * test database first. The limits themselves are tested in test-operation-limits.ts.
+ */
+export async function resetOperationLimits(): Promise<void> {
+  await rawPrismaClient.$executeRaw`DELETE FROM "rate_limit_counters" WHERE "key" ~ '^(generation-school|generation-admin|feasibility|auto-assign|version-clone|bulk-write):'`;
+}
+export const resetGenerationLimits = resetOperationLimits;
 export const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
 // The tests' OWN queries go through a client that retries READS after a dropped database connection (a known Neon behaviour),

@@ -95,7 +95,7 @@ async function main(): Promise<void> {
     unfreeze();
     {
       const app = Fastify();
-      app.post('/limited', { preHandler: createRateLimiter(uniq(), 1, 60_000) }, async () => ({ ok: true }));
+      app.post('/limited', { config: { public: true }, preHandler: createRateLimiter(uniq(), 1, 60_000) }, async () => ({ ok: true }));
       const ok = await app.inject({ method: 'POST', url: '/limited', remoteAddress: '203.0.113.5' });
       const limited = await app.inject({ method: 'POST', url: '/limited', remoteAddress: '203.0.113.5' });
       check('under the limit the handler runs (200)', ok.statusCode === 200 && ok.headers['retry-after'] === undefined);
@@ -227,7 +227,7 @@ async function main(): Promise<void> {
       const v6 = createRateLimiter(uniq(), 2, 60_000);
       check('an IPv6 client is limited as its whole /64', (await call(v6, '2001:db8:5:6::1')).status === 200 && (await call(v6, '2001:db8:5:6:ffff::2')).status === 200 && (await call(v6, '2001:db8:5:6:1:2:3:4')).status === 429 && (await call(v6, '2001:db8:5:7::1')).status === 200);
       const direct = await buildApp({ env: { NODE_ENV: 'production', COOKIE_SECRET: STRONG, LOG_LEVEL: 'silent' } });
-      direct.post('/__limited', { preHandler: createRateLimiter(uniq(), 2, 60_000) }, async () => ({ ok: true }));
+      direct.post('/__limited', { config: { public: true }, preHandler: createRateLimiter(uniq(), 2, 60_000) }, async () => ({ ok: true }));
       const codes: number[] = [];
       for (let i = 0; i < 4; i++) codes.push((await direct.inject({ method: 'POST', url: '/__limited', remoteAddress: '203.0.113.40', headers: { 'x-forwarded-for': `10.9.9.${i + 1}` } })).statusCode);
       check('spoofing X-Forwarded-For (no TRUST_PROXY) still does not help: 200,200,429,429', codes.join() === '200,200,429,429', codes.join());

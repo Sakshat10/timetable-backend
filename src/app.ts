@@ -1,10 +1,12 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import cors from '@fastify/cors';
 import cookie from '@fastify/cookie';
+import { createSchoolCeiling, enforceSchoolCeiling } from './middleware/school-ceiling.js';
+import { authMiddleware } from './middleware/auth.middleware.js';
 import { globalErrorHandler } from './middleware/error-handler.js';
 import { registerSwagger } from './config/swagger.js';
 import { parseTrustProxy, resolveCookieSecret, resolveSetupTokenTtlHours, toFastifyTrustProxy } from './config/security.js';
-import { resolveMemoryStoreSettings } from './config/rate-limit.js';
+import { resolveMemoryStoreSettings, resolveSchoolCeiling } from './config/rate-limit.js';
 import { configureMemoryStore } from './middleware/rate-limit.middleware.js';
 import { setRateLimitKeySecret } from './middleware/rate-limit.distributed.js';
 import { schoolRoutes } from './modules/school/school.routes.js';
@@ -39,6 +41,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   const cookieSecret = resolveCookieSecret(env);
   const trustProxy = parseTrustProxy(env.TRUST_PROXY);
   resolveSetupTokenTtlHours(env); // fail fast on an invalid SETUP_TOKEN_TTL_HOURS
+  const schoolCeiling = createSchoolCeiling(resolveSchoolCeiling(env)); // fail fast on an invalid ceiling
   configureMemoryStore(resolveMemoryStoreSettings(env)); // fail fast on an invalid in-memory rate-limit setting
   setRateLimitKeySecret(cookieSecret.secret); // the shared rate-limit counters are keyed with a hash derived from it
 
@@ -85,6 +88,29 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     },
   }, async () => {
     return { status: 'ok', timestamp: new Date().toISOString() };
+  });
+
+  // Basic hardening headers for a JSON API (no dependency needed): no MIME sniffing, no framing, no referrer, and API responses (private, per-session data) are never cached.
+  app.addHook('onSend', async (request, reply) => {
+    reply.header('X-Content-Type-Options', 'nosniff');
+    reply.header('X-Frame-Options', 'DENY');
+    reply.header('Referrer-Policy', 'no-referrer');
+    if (request.url.startsWith('/api/')) reply.header('Cache-Control', 'no-store');
+  });
+
+  // DEFAULT-DENY authentication, BEFORE body validation: every route needs a valid session unless it is in this short public list. Without this, a route that
+  // validates its body first answers 400 (and spends validation work, and reveals its schema) to callers who are not signed in, and a new route that forgets its
+  // own authMiddleware would be open. The per-route authMiddleware stays (it is a no-op once the admin is attached).
+  const PUBLIC_ROUTES = new Set(['GET /health', 'POST /api/admin/register', 'POST /api/admin/login', 'POST /api/admin/logout', 'POST /api/schools']);
+  app.addHook('preValidation', async (request, reply) => {
+    if (request.is404) return; // no such route: the 404 handler answers (nothing to protect, and docs that are switched off must stay 404)
+    const { method, url } = request.routeOptions;
+    if (PUBLIC_ROUTES.has(`${method === 'HEAD' ? 'GET' : method} ${url}`) || url?.startsWith('/docs')) return;
+    if ((request.routeOptions.config as { public?: boolean } | undefined)?.public === true) return; // an explicit opt-out, declared on the route itself (used by test routes)
+    await authMiddleware(request, reply);
+    if (reply.sent) return reply;
+    // general ceiling per school (memory, per process); the expensive operations have their own shared limits
+    if (enforceSchoolCeiling(schoolCeiling, request, reply)) return reply;
   });
 
   // Register routes

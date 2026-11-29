@@ -1,4 +1,5 @@
 import { type FastifyInstance } from 'fastify';
+import { autoAssignLimiter } from '../../middleware/operation-limits.js';
 import { authMiddleware } from '../../middleware/auth.middleware.js';
 import { substitutionController as c } from './substitution.controller.js';
 
@@ -63,7 +64,7 @@ export async function substitutionRoutes(app: FastifyInstance): Promise<void> {
     schema: { tags: tag, security, summary: 'Run (or retry) automatic substitute assignment for an absence', params: idParams, body: { type: 'object', properties: { allowTemporaryCover: { type: 'boolean' } } },
       description: 'Allocates the absence\'s OPEN cover requests (future dates, published timetable) with the coordinated allocator. Idempotent and safe to retry: assigned requests (automatic or manual) are never touched. Returns the same summary as POST /teacher-absences.automaticAllocation.',
       response: { 200: envelope('{ totalAffectedLessons, assigned, automaticallyAssigned, unfilled, temporaryUnqualifiedCovers, covers[], run }'), ...common } },
-    preHandler: pre, handler: c.autoAssignAbsence,
+    preHandler: [pre, autoAssignLimiter.preHandler], onResponse: autoAssignLimiter.onResponse, handler: c.autoAssignAbsence,
   });
   app.get('/teacher-absences/:id/substitution-summary', {
     schema: { tags: tag, security, summary: 'Current substitution result of an absence', params: idParams, description: 'Read only: affected lessons, how many are assigned (automatically / manually), unfilled (needs the admin, with the reason), temporary unqualified covers, and every cover request id with its status.', response: { 200: envelope('The summary'), ...common } },
@@ -72,7 +73,7 @@ export async function substitutionRoutes(app: FastifyInstance): Promise<void> {
   app.post('/substitutions/auto-assign', {
     schema: { tags: tag, security, summary: 'Run automatic assignment for a date range', body: { type: 'object', properties: { from: { type: 'string' }, to: { type: 'string' }, allowTemporaryCover: { type: 'boolean' } } },
       description: 'Allocates every OPEN cover request of your school in the range (default: all future dates), e.g. after a timetable was republished. Idempotent; manual assignments are never touched.', response: { 200: envelope('{ run }'), ...common } },
-    preHandler: pre, handler: c.autoAssignRange,
+    preHandler: [pre, autoAssignLimiter.preHandler], onResponse: autoAssignLimiter.onResponse, handler: c.autoAssignRange,
   });
   app.get('/substitution-settings', {
     schema: { tags: tag, security, summary: 'Read the substitution settings', description: 'consecutivePeriodPolicy: ALLOW | PREFER_AVOID (default) | NEVER_ALLOW. How a substitute who would end with four or more consecutive teaching periods is treated.', response: { 200: envelope('{ consecutivePeriodPolicy, allowedValues }'), ...common } },

@@ -1,4 +1,5 @@
 import { type FastifyInstance } from 'fastify';
+import { bulkWriteLimiter } from '../../middleware/operation-limits.js';
 import { authMiddleware } from '../../middleware/auth.middleware.js';
 import { curriculumController as c } from './curriculum.controller.js';
 
@@ -46,7 +47,7 @@ export async function curriculumRoutes(app: FastifyInstance): Promise<void> {
       params: { type: 'object', required: ['gradeId'], properties: { gradeId: { type: 'string', format: 'uuid' } } },
       body: { type: 'object', required: ['requirements'] },
       response: { 200: envelope('{ applied, plan, requirements? }'), ...common },
-    }, preHandler, handler: c.replace,
+    }, preHandler: [preHandler, bulkWriteLimiter.preHandler], onResponse: bulkWriteLimiter.onResponse, handler: c.replace,
   });
 
   app.post('/curriculum/copy', {
@@ -58,6 +59,6 @@ export async function curriculumRoutes(app: FastifyInstance): Promise<void> {
         '(SECTION_SPECIFIC_NOT_COPIED). "dryRun": true reports without writing. Streams follow the same rules as in the other endpoints.',
       body: { type: 'object', required: ['fromGradeId', 'toGradeId'] },
       response: { 200: envelope('{ applied, created, skipped }'), ...common },
-    }, preHandler, handler: c.copy,
+    }, preHandler: [preHandler, bulkWriteLimiter.preHandler], onResponse: bulkWriteLimiter.onResponse, handler: c.copy,
   });
 }

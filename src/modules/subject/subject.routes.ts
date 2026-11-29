@@ -1,5 +1,6 @@
 import { type FastifyInstance } from 'fastify';
 import { subjectController } from './subject.controller.js';
+import { bulkWriteLimiter } from '../../middleware/operation-limits.js';
 import { authMiddleware } from '../../middleware/auth.middleware.js';
 import {
   type CreateSubjectBody,
@@ -139,7 +140,8 @@ export async function subjectRoutes(app: FastifyInstance): Promise<void> {
         409: { description: 'One or more codes already exist (row-specific); nothing created', ...validationErrorSchema },
       },
     },
-    preHandler: authMiddleware,
+    preHandler: [authMiddleware, bulkWriteLimiter.preHandler],
+    onResponse: bulkWriteLimiter.onResponse,
     handler: subjectController.createSubjectsBulk.bind(subjectController),
   });
 

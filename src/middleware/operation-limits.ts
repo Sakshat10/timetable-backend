@@ -24,11 +24,11 @@ export interface OperationLimit {
 }
 
 export interface OperationLimiter {
-  preHandler: (request: FastifyRequest, reply: FastifyReply) => Promise<void>;
+  preHandler: (request: FastifyRequest, reply: FastifyReply) => Promise<FastifyReply | void>;
   onResponse: (request: FastifyRequest, reply: FastifyReply) => Promise<void>;
 }
 
-export function createOperationLimiter(limits: OperationLimit[], options: { store?: () => RateLimitStore } = {}): OperationLimiter {
+export function createOperationLimiter(limits: OperationLimit[], options: { store?: () => RateLimitStore; /** count only the requests this returns true for (an opt-in expensive mode of a cheap endpoint) */ when?: (request: FastifyRequest) => boolean } = {}): OperationLimiter {
   const store = options.store ?? getDefaultRateLimitStore;
   const reserved = new WeakMap<FastifyRequest, string[]>();
 
@@ -44,8 +44,9 @@ export function createOperationLimiter(limits: OperationLimit[], options: { stor
 
   return {
     async preHandler(request, reply) {
+      if (options.when && !options.when(request)) return;
       const admin = request.admin;
-      if (!admin) { reply.status(401).send({ success: false, message: 'Authentication required' }); return; }
+      if (!admin) { reply.status(401).send({ success: false, message: 'Authentication required' }); return reply; }
       const taken: string[] = [];
       let retryAfter = 0;
       let exceeded = false;
@@ -59,13 +60,13 @@ export function createOperationLimiter(limits: OperationLimit[], options: { stor
         } catch (error) {
           await refund(request, taken);
           handleStoreFailure(request, reply, limit.name, 'closed', error);
-          return;
+          return reply;
         }
       }
       if (exceeded) {
         await refund(request, taken); // a refused request uses nothing
         sendTooManyRequests(reply, retryAfter);
-        return;
+        return reply;
       }
       reserved.set(request, taken);
     },
@@ -91,5 +92,7 @@ export const feasibilityLimiter = createOperationLimiter([{ name: 'feasibility',
 export const autoAssignLimiter = createOperationLimiter([{ name: 'auto-assign', max: 20, windowMs: 5 * 60_000, by: 'school' }]);
 /** POST /timetable-versions/:id/clone: 10 per school per 10 minutes. */
 export const cloneLimiter = createOperationLimiter([{ name: 'version-clone', max: 10, windowMs: 10 * 60_000, by: 'school' }]);
+/** GET /timetable-versions with includeStaleness=true (rebuilds and compares stored snapshots): 60 per school per 5 minutes. The plain list is not limited by this. */
+export const stalenessLimiter = createOperationLimiter([{ name: 'staleness', max: 60, windowMs: 5 * 60_000, by: 'school' }], { when: (request) => (request.query as { includeStaleness?: unknown } | undefined)?.includeStaleness === 'true' });
 /** Bulk creates and curriculum writes (subjects, grades, teachers, curriculum): 30 per school per 5 minutes, one shared allowance. */
 export const bulkWriteLimiter = createOperationLimiter([{ name: 'bulk-write', max: 30, windowMs: 5 * 60_000, by: 'school' }]);

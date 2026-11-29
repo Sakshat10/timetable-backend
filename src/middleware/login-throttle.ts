@@ -71,14 +71,14 @@ export function createLoginThrottle(options: LoginThrottleOptions = {}) {
 
   return {
     /** preHandler of POST /admin/login: reserve one unit of the client's failure allowance. Past the limit the request still continues (see above). */
-    async gate(request: FastifyRequest, reply: FastifyReply): Promise<void> {
+    async gate(request: FastifyRequest, reply: FastifyReply): Promise<FastifyReply | void> {
       const key = counterKey(LOGIN_IP_LIMITER, ipIdentity(request));
       let state;
       try {
         state = await store().hit(key, LOGIN_IP_WINDOW_MS);
       } catch (error) {
         handleStoreFailure(request, reply, LOGIN_IP_LIMITER, 'closed', error);
-        return;
+        return reply;
       }
       reserved.set(request, key);
       if (state.count > LOGIN_IP_MAX_FAILURES) overLimit.set(request, state.retryAfterSeconds);

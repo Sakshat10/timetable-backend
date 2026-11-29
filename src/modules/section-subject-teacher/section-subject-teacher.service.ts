@@ -6,6 +6,8 @@ import {
   type UpdateSectionSubjectTeacherInput,
 } from './section-subject-teacher.schema.js';
 import { AppError, isUniqueViolation } from '../../utils/errors.js';
+import { assertYearDraftLocked } from '../../utils/year-lock.js';
+import { pageArgs } from '../../utils/list-bounds.js';
 import { assertSectionInScope } from '../subject-requirement/requirement-scope.js';
 
 // ---------------------------------------------------------------------------
@@ -265,6 +267,7 @@ export class SectionSubjectTeacherService {
 
     try {
       const created = await prisma.$transaction(async (tx) => {
+        await assertYearDraftLocked(tx, section.grade.academicYearId, DRAFT_ONLY_MESSAGE);
         // A SELECTED_SECTIONS requirement applies only to its sections (re-checked under a share lock on the requirement)
         await assertSectionInScope(tx, data.subjectRequirementId, data.sectionId);
         await validateTeacherForAssignment(
@@ -393,7 +396,9 @@ export class SectionSubjectTeacherService {
         { section: { name: 'asc' } },
         { section: { code: 'asc' } },
         { subjectRequirement: { subject: { name: 'asc' } } },
+        { id: 'asc' },
       ],
+      ...pageArgs(filters),
     });
 
     return rows.map(toDetail);
@@ -432,6 +437,7 @@ export class SectionSubjectTeacherService {
     assertSectionMatchesRequirement(owned.section, owned.subjectRequirement);
 
     const updated = await prisma.$transaction(async (tx) => {
+      await assertYearDraftLocked(tx, owned.section.grade.academicYearId, DRAFT_ONLY_MESSAGE);
       await assertSectionInScope(tx, owned.subjectRequirement.id, owned.section.id);
       await validateTeacherForAssignment(
         tx,
@@ -463,7 +469,10 @@ export class SectionSubjectTeacherService {
     }
 
     // A concurrent duplicate delete surfaces as Prisma P2025, which handleError maps to 404.
-    await prisma.sectionSubjectTeacher.delete({ where: { id: assignmentId } });
+    await prisma.$transaction(async (tx) => {
+      await assertYearDraftLocked(tx, owned.section.grade.academicYearId, DRAFT_ONLY_MESSAGE);
+      await tx.sectionSubjectTeacher.delete({ where: { id: assignmentId } });
+    });
   }
 
   private async loadDetail(assignmentId: string): Promise<SectionSubjectTeacherDetail> {

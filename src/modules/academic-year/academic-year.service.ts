@@ -2,6 +2,7 @@ import { type AcademicYear, type AcademicYearStatus } from '@prisma/client';
 import prisma from '../../config/database.js';
 import { type CreateAcademicYearInput, type UpdateAcademicYearInput } from './academic-year.schema.js';
 import { AppError } from '../../utils/errors.js';
+import { MAX_LIST_ROWS } from '../../utils/list-bounds.js';
 
 export class AcademicYearService {
   /**
@@ -63,7 +64,8 @@ export class AcademicYearService {
   async getAcademicYears(schoolId: string): Promise<AcademicYear[]> {
     const academicYears = await prisma.academicYear.findMany({
       where: { schoolId },
-      orderBy: { startDate: 'desc' },
+      orderBy: [{ startDate: 'desc' }, { id: 'asc' }],
+      take: MAX_LIST_ROWS,
     });
 
     return academicYears;

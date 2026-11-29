@@ -5,6 +5,7 @@ import {
   type UpdateTeacherSubjectInput,
 } from './teacher-subject.schema.js';
 import { AppError, isUniqueViolation } from '../../utils/errors.js';
+import { MAX_LIST_ROWS } from '../../utils/list-bounds.js';
 
 // ---------------------------------------------------------------------------
 // Return type — TeacherSubject enriched with the subject summary
@@ -136,7 +137,8 @@ export class TeacherSubjectService {
     return prisma.teacherSubject.findMany({
       where: { teacherId },
       include: { subject: { select: subjectSummarySelect } },
-      orderBy: [{ subject: { name: 'asc' } }, { subject: { code: 'asc' } }],
+      orderBy: [{ subject: { name: 'asc' } }, { subject: { code: 'asc' } }, { id: 'asc' }],
+      take: MAX_LIST_ROWS,
     });
   }
 

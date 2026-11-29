@@ -5,6 +5,7 @@ import {
   bulkCreateSubjectsSchema,
   updateSubjectSchema,
   subjectIdParamSchema,
+  listSubjectsQuerySchema,
   type CreateSubjectBody,
   type UpdateSubjectBody,
   type SubjectIdParam,
@@ -67,7 +68,8 @@ export class SubjectController {
       if (!request.admin) {
         throw new Error('Authentication required');
       }
-      const subjects = await subjectService.getSubjects(request.admin.schoolId);
+      const page = listSubjectsQuerySchema.parse(request.query);
+      const subjects = await subjectService.getSubjects(request.admin.schoolId, page);
       const response: ApiSuccessResponse<Subject[]> = {
         success: true,
         message: 'Subjects retrieved successfully',

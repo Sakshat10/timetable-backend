@@ -21,7 +21,7 @@ export const rawPrisma = rawPrismaClient;
  * test database first. The limits themselves are tested in test-operation-limits.ts.
  */
 export async function resetOperationLimits(): Promise<void> {
-  await rawPrismaClient.$executeRaw`DELETE FROM "rate_limit_counters" WHERE "key" ~ '^(generation-school|generation-admin|feasibility|auto-assign|version-clone|bulk-write):'`;
+  await rawPrismaClient.$executeRaw`DELETE FROM "rate_limit_counters" WHERE "key" ~ '^(generation-school|generation-admin|feasibility|auto-assign|version-clone|bulk-write|staleness):'`;
 }
 export const resetGenerationLimits = resetOperationLimits;
 export const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));

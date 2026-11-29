@@ -102,7 +102,7 @@ export interface DistributedLimiterOptions {
 export function createDistributedRateLimiter(options: DistributedLimiterOptions) {
   const { name, max, windowMs } = options;
   const policy = options.onStoreError ?? 'closed';
-  return async function distributedRateLimit(request: FastifyRequest, reply: FastifyReply): Promise<void> {
+  return async function distributedRateLimit(request: FastifyRequest, reply: FastifyReply): Promise<FastifyReply | void> {
     // The key is built outside the store guard: a missing identity or secret is a programming error, not a store outage, and must never be waved through
     const key = counterKey(name, options.identify(request));
     let state;
@@ -110,9 +110,10 @@ export function createDistributedRateLimiter(options: DistributedLimiterOptions)
       state = await withStoreTimeout((options.store ?? getDefaultRateLimitStore()).hit(key, windowMs), options.timeoutMs);
     } catch (error) {
       // closed: the request was answered with 503; open: it continues (the failure is logged either way)
-      handleStoreFailure(request, reply, name, policy, error);
+      if (handleStoreFailure(request, reply, name, policy, error)) return reply;
       return;
     }
-    if (state.count > max) sendTooManyRequests(reply, state.retryAfterSeconds);
+    // an async hook that answers must return the reply, or Fastify goes on to run the handler
+    if (state.count > max) { sendTooManyRequests(reply, state.retryAfterSeconds); return reply; }
   };
 }

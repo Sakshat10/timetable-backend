@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { pageQueryShape } from '../../utils/list-bounds.js';
 
 // ---------------------------------------------------------------------------
 // Field schemas
@@ -51,6 +52,8 @@ export const updateSubjectSchema = z
 // ---------------------------------------------------------------------------
 // Path params
 // ---------------------------------------------------------------------------
+export const listSubjectsQuerySchema = z.object({ ...pageQueryShape });
+
 export const subjectIdParamSchema = z.object({
   id: z.string().uuid('Invalid subject ID format'),
 });

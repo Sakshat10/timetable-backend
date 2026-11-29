@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { pageQueryShape } from '../../utils/list-bounds.js';
 
 // ---------------------------------------------------------------------------
 // Create / Update
@@ -29,6 +30,7 @@ export const listSectionSubjectTeachersQuerySchema = z.object({
   sectionId: z.string().uuid('Invalid section ID format').optional(),
   subjectId: z.string().uuid('Invalid subject ID format').optional(),
   teacherId: z.string().uuid('Invalid teacher ID format').optional(),
+  ...pageQueryShape,
 });
 
 export const sectionSubjectTeacherIdParamSchema = z.object({

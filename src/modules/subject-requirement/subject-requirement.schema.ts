@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { pageQueryShape } from '../../utils/list-bounds.js';
 
 export const MIN_PERIODS_PER_WEEK = 1;
 export const MAX_PERIODS_PER_WEEK = 40;
@@ -71,6 +72,7 @@ export const listSubjectRequirementsQuerySchema = z.object({
   academicYearId: z.string().uuid('Invalid academic year ID format').optional(),
   gradeId: z.string().uuid('Invalid grade ID format').optional(),
   streamId: z.string().uuid('Invalid stream ID format').optional(),
+  ...pageQueryShape,
 });
 
 export const subjectRequirementIdParamSchema = z.object({

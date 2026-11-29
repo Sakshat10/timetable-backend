@@ -2,6 +2,10 @@ import { type Stream } from '@prisma/client';
 import prisma from '../../config/database.js';
 import { type CreateStreamInput, type UpdateStreamInput } from './stream.schema.js';
 import { AppError } from '../../utils/errors.js';
+import { MAX_LIST_ROWS } from '../../utils/list-bounds.js';
+import { assertYearDraftLocked } from '../../utils/year-lock.js';
+
+const STREAM_DRAFT_MESSAGE = 'Streams can only be modified while the academic year is in DRAFT status';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -111,12 +115,15 @@ export class StreamService {
       );
     }
 
-    const stream = await prisma.stream.create({
-      data: {
-        gradeId: data.gradeId,
-        name: data.name,
-        code: normalizedCode,
-      },
+    const stream = await prisma.$transaction(async (tx) => {
+      await assertYearDraftLocked(tx, grade.academicYearId, STREAM_DRAFT_MESSAGE);
+      return tx.stream.create({
+        data: {
+          gradeId: data.gradeId,
+          name: data.name,
+          code: normalizedCode,
+        },
+      });
     });
 
     return stream;
@@ -143,7 +150,8 @@ export class StreamService {
 
     const streams = await prisma.stream.findMany({
       where: { gradeId },
-      orderBy: { name: 'asc' },
+      orderBy: [{ name: 'asc' }, { id: 'asc' }],
+      take: MAX_LIST_ROWS,
     });
 
     return streams;
@@ -225,9 +233,12 @@ export class StreamService {
       updateData.code = newCode;
     }
 
-    const updated = await prisma.stream.update({
-      where: { id: streamId },
-      data: updateData,
+    const updated = await prisma.$transaction(async (tx) => {
+      await assertYearDraftLocked(tx, existing.grade.academicYearId, STREAM_DRAFT_MESSAGE);
+      return tx.stream.update({
+        where: { id: streamId },
+        data: updateData,
+      });
     });
 
     return updated;

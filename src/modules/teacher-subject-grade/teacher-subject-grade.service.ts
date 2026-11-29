@@ -2,6 +2,8 @@ import { type TeacherSubjectGrade } from '@prisma/client';
 import prisma from '../../config/database.js';
 import { type CreateTeacherSubjectGradeInput } from './teacher-subject-grade.schema.js';
 import { AppError, isUniqueViolation } from '../../utils/errors.js';
+import { MAX_LIST_ROWS } from '../../utils/list-bounds.js';
+import { assertYearDraftLocked } from '../../utils/year-lock.js';
 import { fetchTeacherSubjectWithOwnership } from '../teacher-subject/teacher-subject.service.js';
 
 // ---------------------------------------------------------------------------
@@ -88,9 +90,12 @@ export class TeacherSubjectGradeService {
     }
 
     try {
-      return await prisma.teacherSubjectGrade.create({
-        data: { teacherSubjectId, gradeId: data.gradeId },
-        include: { grade: { select: gradeSummarySelect } },
+      return await prisma.$transaction(async (tx) => {
+        await assertYearDraftLocked(tx, grade.academicYearId, DRAFT_ONLY_MESSAGE);
+        return tx.teacherSubjectGrade.create({
+          data: { teacherSubjectId, gradeId: data.gradeId },
+          include: { grade: { select: gradeSummarySelect } },
+        });
       });
     } catch (error) {
       if (isUniqueViolation(error)) throw duplicateEligibilityError();
@@ -112,7 +117,8 @@ export class TeacherSubjectGradeService {
     return prisma.teacherSubjectGrade.findMany({
       where: { teacherSubjectId },
       include: { grade: { select: gradeSummarySelect } },
-      orderBy: [{ grade: { academicYear: { startDate: 'desc' } } }, { grade: { displayOrder: 'asc' } }],
+      orderBy: [{ grade: { academicYear: { startDate: 'desc' } } }, { grade: { displayOrder: 'asc' } }, { id: 'asc' }],
+      take: MAX_LIST_ROWS,
     });
   }
 
@@ -151,7 +157,8 @@ export class TeacherSubjectGradeService {
     }
 
     await prisma.$transaction(async (tx) => {
-      // Lock order: teacher_subject (FOR SHARE) then eligibility row, matching assignment validation. A concurrent
+      await assertYearDraftLocked(tx, grade.academicYearId, DRAFT_ONLY_MESSAGE);
+      // Lock order: year (share), teacher_subject (FOR SHARE) then eligibility row, matching assignment validation. A concurrent
       // gradeScope change (FOR UPDATE on the teacher_subject row) therefore serialises with this delete.
       const scopes = await tx.$queryRaw<Array<{ gradeScope: string }>>`
         SELECT "gradeScope"::text AS "gradeScope" FROM "teacher_subjects" WHERE "id" = ${teacherSubjectId} FOR SHARE`;

@@ -6,6 +6,7 @@ import { authMiddleware } from './middleware/auth.middleware.js';
 import { globalErrorHandler } from './middleware/error-handler.js';
 import { registerSwagger } from './config/swagger.js';
 import { parseTrustProxy, resolveCookieSecret, resolveCorsOrigin, resolveSetupTokenTtlHours, toFastifyTrustProxy } from './config/security.js';
+import { MAX_LIST_ROWS } from './utils/list-bounds.js';
 import { resolveMemoryStoreSettings, resolveSchoolCeiling } from './config/rate-limit.js';
 import { configureMemoryStore } from './middleware/rate-limit.middleware.js';
 import { setRateLimitKeySecret } from './middleware/rate-limit.distributed.js';
@@ -100,6 +101,13 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     if (request.url.startsWith('/api/')) reply.header('Cache-Control', 'no-store');
   });
 
+  // A list that reached the row ceiling (MAX_LIST_ROWS) may be incomplete: say so, so a client can page with limit/offset where the endpoint supports them.
+  app.addHook('preSerialization', async (request, reply, payload) => {
+    const data = (payload as { data?: unknown } | null)?.data;
+    if (request.method === 'GET' && Array.isArray(data) && data.length >= MAX_LIST_ROWS) reply.header('X-Result-Truncated', 'true');
+    return payload;
+  });
+
   // DEFAULT-DENY authentication, BEFORE body validation: every route needs a valid session unless it is in this short public list. Without this, a route that
   // validates its body first answers 400 (and spends validation work, and reveals its schema) to callers who are not signed in, and a new route that forgets its
   // own authMiddleware would be open. The per-route authMiddleware stays (it is a no-op once the admin is attached).
@@ -109,8 +117,8 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     const { method, url } = request.routeOptions;
     if (PUBLIC_ROUTES.has(`${method === 'HEAD' ? 'GET' : method} ${url}`) || url?.startsWith('/docs')) return;
     if ((request.routeOptions.config as { public?: boolean } | undefined)?.public === true) return; // an explicit opt-out, declared on the route itself (used by test routes)
-    await authMiddleware(request, reply);
-    if (reply.sent) return reply;
+    const answered = await authMiddleware(request, reply);
+    if (answered !== undefined || reply.sent) return reply;
     // general ceiling per school (memory, per process); the expensive operations have their own shared limits
     if (enforceSchoolCeiling(schoolCeiling, request, reply)) return reply;
   });

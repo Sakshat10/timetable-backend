@@ -3,6 +3,7 @@ import { type Prisma, type Teacher, type TeacherSubjectType } from '@prisma/clie
 import prisma from '../../config/database.js';
 import { type BulkCreateTeachersInput, type CreateTeacherInput, type UpdateTeacherInput } from './teacher.schema.js';
 import { AppError, isUniqueViolation } from '../../utils/errors.js';
+import { pageArgs, type PageInput } from '../../utils/list-bounds.js';
 import { flagInRequestDuplicates, RowErrors } from '../../utils/bulk.js';
 
 /** A subject a teacher is linked to, as listed with the teacher. `type` is the existing PRIMARY / SECONDARY link type. */
@@ -175,10 +176,11 @@ export class TeacherService {
    * Optional isActive filter. One query: the links and their subjects are loaded with the teachers (no per-teacher lookups). A subject of
    * another school can never appear: the link is only returned when the subject belongs to this same school.
    */
-  async getTeachers(schoolId: string, isActive?: boolean): Promise<TeacherWithSubjects[]> {
+  async getTeachers(schoolId: string, isActive?: boolean, page?: PageInput): Promise<TeacherWithSubjects[]> {
     const rows = await prisma.teacher.findMany({
       where: { schoolId, ...(isActive !== undefined && { isActive }) },
-      orderBy: [{ name: 'asc' }, { createdAt: 'asc' }],
+      orderBy: [{ name: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
+      ...pageArgs(page),
       include: {
         teacherSubjects: {
           where: { subject: { schoolId } },

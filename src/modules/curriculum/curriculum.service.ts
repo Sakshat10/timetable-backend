@@ -1,5 +1,7 @@
 import prisma from '../../config/database.js';
 import { AppError, isUniqueViolation } from '../../utils/errors.js';
+import { assertYearDraftLocked } from '../../utils/year-lock.js';
+import { MAX_LIST_ROWS } from '../../utils/list-bounds.js';
 import { RowErrors } from '../../utils/bulk.js';
 import { isGradeStreamed } from '../subject-requirement/subject-requirement.service.js';
 import { validateSectionSelection } from '../subject-requirement/requirement-scope.js';
@@ -47,12 +49,14 @@ export class CurriculumService {
 
     const inYear = { academicYearId };
     const [grades, streams, sections, requirements, schedule] = await Promise.all([
-      prisma.grade.findMany({ where: inYear, select: { id: true, name: true, displayOrder: true }, orderBy: [{ displayOrder: 'asc' }, { id: 'asc' }] }),
-      prisma.stream.findMany({ where: { grade: inYear }, select: { id: true, gradeId: true, name: true, code: true }, orderBy: [{ name: 'asc' }, { id: 'asc' }] }),
-      prisma.section.findMany({ where: { grade: inYear }, select: { id: true, gradeId: true, streamId: true, name: true, code: true }, orderBy: [{ name: 'asc' }, { id: 'asc' }] }),
-      prisma.subjectRequirement.findMany({ where: { grade: inYear }, include: { subject: { select: { id: true, name: true, code: true } }, sections: { select: { sectionId: true } } }, orderBy: [{ subject: { name: 'asc' } }, { id: 'asc' }] }),
+      prisma.grade.findMany({ where: inYear, select: { id: true, name: true, displayOrder: true }, orderBy: [{ displayOrder: 'asc' }, { id: 'asc' }], take: MAX_LIST_ROWS + 1 }),
+      prisma.stream.findMany({ where: { grade: inYear }, select: { id: true, gradeId: true, name: true, code: true }, orderBy: [{ name: 'asc' }, { id: 'asc' }], take: MAX_LIST_ROWS + 1 }),
+      prisma.section.findMany({ where: { grade: inYear }, select: { id: true, gradeId: true, streamId: true, name: true, code: true }, orderBy: [{ name: 'asc' }, { id: 'asc' }], take: MAX_LIST_ROWS + 1 }),
+      prisma.subjectRequirement.findMany({ where: { grade: inYear }, include: { subject: { select: { id: true, name: true, code: true } }, sections: { select: { sectionId: true } } }, orderBy: [{ subject: { name: 'asc' } }, { id: 'asc' }], take: MAX_LIST_ROWS + 1 }),
       prisma.scheduleConfig.findUnique({ where: { academicYearId }, select: { periodsPerDay: true, _count: { select: { days: true } } } }),
     ]);
+    // The overview relates every row to the others, so it cannot be cut off silently: a year this large is refused instead of read without bound
+    if ([grades, streams, sections, requirements].some((list) => list.length > MAX_LIST_ROWS)) throw new AppError(413, `This academic year is too large to summarise in one response (more than ${MAX_LIST_ROWS} grades, streams, sections or requirements)`);
     const weeklySlots = schedule ? schedule.periodsPerDay * schedule._count.days : null;
 
     const rows: Array<ReqRow & { subject: { id: string; name: string; code: string } }> = requirements.map((r) => ({
@@ -153,6 +157,7 @@ export class CurriculumService {
     const describe = (l: Line): Described => ({ ...l, subjectName: subjectById.get(l.subjectId)?.name ?? l.subjectId, subjectCode: subjectById.get(l.subjectId)?.code ?? '' });
 
     const run = () => prisma.$transaction(async (tx) => {
+      await assertYearDraftLocked(tx, grade.academicYearId, DRAFT_ONLY); // lock order: year (share) -> grade (update)
       await tx.$queryRaw`SELECT "id" FROM "grades" WHERE "id" = ${gradeId} FOR UPDATE`;
       const streamed = await isGradeStreamed(tx, gradeId);
       if (streamed && streamId === null) throw new AppError(400, STREAMED_MESSAGE);
@@ -244,6 +249,7 @@ export class CurriculumService {
     if (source.length === 0) throw new AppError(400, 'The source has no curriculum to copy');
 
     return prisma.$transaction(async (tx) => {
+      await assertYearDraftLocked(tx, toGrade.academicYearId, DRAFT_ONLY);
       await tx.$queryRaw`SELECT "id" FROM "grades" WHERE "id" = ${toGrade.id} FOR UPDATE`;
       const streamed = await isGradeStreamed(tx, toGrade.id);
       if (streamed && toStreamId === null) throw new AppError(400, STREAMED_MESSAGE);

@@ -6,6 +6,8 @@ import {
   type UpdateSubjectRequirementInput,
 } from './subject-requirement.schema.js';
 import { AppError, isUniqueViolation } from '../../utils/errors.js';
+import { assertYearDraftLocked } from '../../utils/year-lock.js';
+import { pageArgs } from '../../utils/list-bounds.js';
 import { getGradeMixingMode } from '../section/section.service.js';
 import { validateSectionSelection } from './requirement-scope.js';
 
@@ -179,6 +181,7 @@ export class SubjectRequirementService {
 
     try {
       return await prisma.$transaction(async (tx) => {
+        await assertYearDraftLocked(tx, grade.academicYearId, DRAFT_ONLY_MESSAGE); // lock order: year (share) -> grade (update)
         await tx.$queryRaw`SELECT "id" FROM "grades" WHERE "id" = ${data.gradeId} FOR UPDATE`;
 
         const streamed = await isGradeStreamed(tx, data.gradeId);
@@ -287,7 +290,9 @@ export class SubjectRequirementService {
         { stream: { name: 'asc' } },
         { subject: { name: 'asc' } },
         { subject: { code: 'asc' } },
+        { id: 'asc' },
       ],
+      ...pageArgs(filters),
     });
     return rows.map(toDetail);
   }
@@ -320,6 +325,7 @@ export class SubjectRequirementService {
     }
 
     return prisma.$transaction(async (tx) => {
+      await assertYearDraftLocked(tx, owned.grade.academicYearId, DRAFT_ONLY_MESSAGE);
       await tx.$queryRaw`SELECT "id" FROM "grades" WHERE "id" = ${owned.gradeId} FOR UPDATE`;
       const locked = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "subject_requirements" WHERE "id" = ${requirementId} FOR UPDATE`;
       if (locked.length === 0) throw new AppError(404, 'Subject requirement not found');
@@ -370,6 +376,7 @@ export class SubjectRequirementService {
     }
 
     await prisma.$transaction(async (tx) => {
+      await assertYearDraftLocked(tx, owned.grade.academicYearId, DRAFT_ONLY_MESSAGE);
       const locked = await tx.$queryRaw<Array<{ id: string }>>`
         SELECT "id" FROM "subject_requirements" WHERE "id" = ${requirementId} FOR UPDATE`;
 

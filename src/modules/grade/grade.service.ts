@@ -2,6 +2,10 @@ import { type Grade } from '@prisma/client';
 import prisma from '../../config/database.js';
 import { type CreateGradeInput, type UpdateGradeInput } from './grade.schema.js';
 import { AppError } from '../../utils/errors.js';
+import { MAX_LIST_ROWS } from '../../utils/list-bounds.js';
+import { assertYearDraftLocked } from '../../utils/year-lock.js';
+
+const GRADE_DRAFT_MESSAGE = 'Grades can only be modified while the academic year is in DRAFT status';
 
 export class GradeService {
   /**
@@ -61,12 +65,15 @@ export class GradeService {
     }
 
     // Create grade
-    const grade = await prisma.grade.create({
-      data: {
-        academicYearId: data.academicYearId,
-        name: data.name,
-        displayOrder: data.displayOrder,
-      },
+    const grade = await prisma.$transaction(async (tx) => {
+      await assertYearDraftLocked(tx, data.academicYearId, GRADE_DRAFT_MESSAGE);
+      return tx.grade.create({
+        data: {
+          academicYearId: data.academicYearId,
+          name: data.name,
+          displayOrder: data.displayOrder,
+        },
+      });
     });
 
     return grade;
@@ -105,7 +112,8 @@ export class GradeService {
 
     const grades = await prisma.grade.findMany({
       where,
-      orderBy: { displayOrder: 'asc' },
+      orderBy: [{ displayOrder: 'asc' }, { id: 'asc' }],
+      take: MAX_LIST_ROWS,
     });
 
     return grades;
@@ -219,9 +227,12 @@ export class GradeService {
     }
 
     // Update grade
-    const updatedGrade = await prisma.grade.update({
-      where: { id },
-      data: updateData,
+    const updatedGrade = await prisma.$transaction(async (tx) => {
+      await assertYearDraftLocked(tx, grade.academicYearId, GRADE_DRAFT_MESSAGE);
+      return tx.grade.update({
+        where: { id },
+        data: updateData,
+      });
     });
 
     return updatedGrade;

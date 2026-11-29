@@ -3,6 +3,7 @@ import prisma from '../../config/database.js';
 import { randomUUID } from 'node:crypto';
 import { type BulkCreateSubjectsInput, type CreateSubjectInput, type UpdateSubjectInput } from './subject.schema.js';
 import { AppError, isUniqueViolation } from '../../utils/errors.js';
+import { pageArgs, type PageInput } from '../../utils/list-bounds.js';
 import { flagInRequestDuplicates, RowErrors } from '../../utils/bulk.js';
 
 // ---------------------------------------------------------------------------
@@ -103,10 +104,11 @@ export class SubjectService {
   /**
    * List all subjects in the admin's school, ordered by name then code.
    */
-  async getSubjects(schoolId: string): Promise<Subject[]> {
+  async getSubjects(schoolId: string, page?: PageInput): Promise<Subject[]> {
     return prisma.subject.findMany({
       where: { schoolId },
-      orderBy: [{ name: 'asc' }, { code: 'asc' }],
+      orderBy: [{ name: 'asc' }, { code: 'asc' }, { id: 'asc' }],
+      ...pageArgs(page),
     });
   }
 

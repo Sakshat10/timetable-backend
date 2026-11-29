@@ -5,7 +5,7 @@ import { createSchoolCeiling, enforceSchoolCeiling } from './middleware/school-c
 import { authMiddleware } from './middleware/auth.middleware.js';
 import { globalErrorHandler } from './middleware/error-handler.js';
 import { registerSwagger } from './config/swagger.js';
-import { parseTrustProxy, resolveCookieSecret, resolveSetupTokenTtlHours, toFastifyTrustProxy } from './config/security.js';
+import { parseTrustProxy, resolveCookieSecret, resolveCorsOrigin, resolveSetupTokenTtlHours, toFastifyTrustProxy } from './config/security.js';
 import { resolveMemoryStoreSettings, resolveSchoolCeiling } from './config/rate-limit.js';
 import { configureMemoryStore } from './middleware/rate-limit.middleware.js';
 import { setRateLimitKeySecret } from './middleware/rate-limit.distributed.js';
@@ -40,6 +40,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   // Security configuration is validated BEFORE anything else: a bad COOKIE_SECRET or TRUST_PROXY stops the app here (never a silent fallback in production).
   const cookieSecret = resolveCookieSecret(env);
   const trustProxy = parseTrustProxy(env.TRUST_PROXY);
+  const corsOrigin = resolveCorsOrigin(env); // fail fast on a wildcard or malformed FRONTEND_URL
   resolveSetupTokenTtlHours(env); // fail fast on an invalid SETUP_TOKEN_TTL_HOURS
   const schoolCeiling = createSchoolCeiling(resolveSchoolCeiling(env)); // fail fast on an invalid ceiling
   configureMemoryStore(resolveMemoryStoreSettings(env)); // fail fast on an invalid in-memory rate-limit setting
@@ -53,13 +54,14 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     trustProxy: toFastifyTrustProxy(trustProxy),
   });
   if (cookieSecret.warning) app.log.warn(cookieSecret.warning);
+  if (corsOrigin.warning) app.log.warn(corsOrigin.warning);
 
   // Never echo the message of a 5xx error to the client (a database outage, for example, would leak a source path and query).
   app.setErrorHandler(globalErrorHandler);
 
   // Register plugins
   await app.register(cors, {
-    origin: env.FRONTEND_URL || 'http://localhost:3000',
+    origin: corsOrigin.origin,
     credentials: true,
   });
 

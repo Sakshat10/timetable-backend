@@ -30,6 +30,14 @@ async function main(): Promise<void> {
   const worldB = await createWorld('AUTOT');
   const worlds: World[] = [worldA, worldB];
   const runners: GenerationRunner[] = [];
+  // The generation queue is GLOBAL (first in, first out across schools) and this test's runner has one slot: an active run left in the shared database by another
+  // process or an interrupted earlier test would be claimed first and could hold the slot for the length of its solver time limit, so this test's own run
+  // would still be RUNNING when it gives up waiting (the intermittent failure seen under the full sweep). Say so loudly, and clear them.
+  const foreign = await prisma.timetableGenerationRun.count({ where: { status: { in: ['QUEUED', 'RUNNING'] }, schoolId: { notIn: [worldA.schoolId, worldB.schoolId] } } });
+  if (foreign > 0) {
+    console.log(`  info: ${foreign} active generation run(s) of other schools were in the shared queue at start (a concurrent process or an interrupted test); they are failed here so they cannot occupy this test's runner`);
+    await prisma.$executeRaw`UPDATE "timetable_generation_runs" SET "status" = 'FAILED'::"TimetableRunStatus", "failureCode" = 'NOT_READY', "finishedAt" = now() WHERE "status" IN ('QUEUED','RUNNING')`;
+  }
 
   interface Reply { status: number; body: Record<string, any> }
   const call = async (method: 'GET' | 'POST' | 'PATCH' | 'DELETE', url: string, cookie: string | null, payload?: unknown): Promise<Reply> => {

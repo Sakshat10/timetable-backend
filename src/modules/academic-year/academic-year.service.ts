@@ -153,16 +153,16 @@ export class AcademicYearService {
       }
     }
 
-    // Handle status update with lifecycle validation
-    if (data.status !== undefined && data.status !== academicYear.status) {
-      this.validateStatusTransition(academicYear.status, data.status, requestingSchoolId);
-      updateData.status = data.status;
-    }
-
-    // Update academic year
-    const updatedAcademicYear = await prisma.academicYear.update({
-      where: { id },
-      data: updateData,
+    // The status transition is decided on the row LOCKED in a transaction, not on the copy read above: two concurrent requests used to both pass the check
+    // on the same old status, and a slow one could then write ACTIVE over a year another request had already completed (reopening a COMPLETED year).
+    const updatedAcademicYear = await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "academic_years" WHERE "id" = ${id} AND "schoolId" = ${requestingSchoolId} FOR UPDATE`;
+      const current = await tx.academicYear.findUniqueOrThrow({ where: { id } });
+      if (data.status !== undefined && data.status !== current.status) {
+        this.validateStatusTransition(current.status, data.status, requestingSchoolId);
+        updateData.status = data.status;
+      }
+      return tx.academicYear.update({ where: { id }, data: updateData });
     });
 
     return updatedAcademicYear;

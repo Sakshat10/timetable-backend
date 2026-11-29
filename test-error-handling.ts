@@ -89,7 +89,7 @@ async function main(): Promise<void> {
     // Behaves like PostgreSQL: update/delete of a row that is already gone throw P2025; updateMany/deleteMany report count 0.
     const makeDb = (expiresAt: Date, rowStillThere: boolean): PrismaClient => ({
       adminSession: {
-        findUnique: async () => ({ id: 'sess', adminId: 'a', expiresAt, admin }),
+        findUnique: async () => ({ id: 'sess', adminId: 'a', expiresAt, lastUsedAt: new Date(0), admin }), // lastUsedAt long ago: the refresh (and its race with a logout) is exercised
         update: async () => { if (!rowStillThere) throw p2025(); return {}; },
         delete: async () => { if (!rowStillThere) throw p2025(); return {}; },
         updateMany: async () => ({ count: rowStillThere ? 1 : 0 }),

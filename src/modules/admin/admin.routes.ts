@@ -181,10 +181,12 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
           email: {
             type: 'string',
             format: 'email',
+            maxLength: 254,
             description: 'Admin email',
           },
           password: {
             type: 'string',
+            maxLength: 100,
             description: 'Admin password',
           },
         },

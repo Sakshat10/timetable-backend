@@ -12,6 +12,9 @@ const SESSION_COOKIE_NAME = 'session_token';
 /** The same answer for every reason a setup token is refused (unknown school, wrong token, expired, already used): nothing is revealed about which. */
 const invalidSetupToken = (): AppError => new AppError(401, 'Invalid or expired setup token');
 
+/** A session's lastUsedAt is written at most this often. */
+export const LAST_USED_WRITE_INTERVAL_MS = 60_000;
+
 export class AdminService {
   constructor(private readonly db: PrismaClient = prisma) {}
 
@@ -155,14 +158,18 @@ export class AdminService {
       return null;
     }
 
-    // Update last used timestamp. updateMany: if the session was deleted since the lookup (logout in another request), nothing is
-    // updated and the session is treated as invalid instead of failing with P2025.
-    const touched = await this.db.adminSession.updateMany({
-      where: { id: session.id },
-      data: { lastUsedAt: new Date() },
-    });
-    if (touched.count === 0) {
-      return null;
+    // Update last used timestamp, at most once per LAST_USED_WRITE_INTERVAL_MS per session: without this every authenticated request (a page load makes
+    // dozens) was also a database WRITE, multiplying load for no benefit (lastUsedAt is informational; nothing reads it for expiry).
+    // updateMany: if the session was deleted since the lookup (logout in another request), nothing is updated and the session is treated as invalid
+    // instead of failing with P2025. Inside the interval the lookup alone is the verdict (the same window a logout racing the lookup always had).
+    if (Date.now() - session.lastUsedAt.getTime() >= LAST_USED_WRITE_INTERVAL_MS) {
+      const touched = await this.db.adminSession.updateMany({
+        where: { id: session.id },
+        data: { lastUsedAt: new Date() },
+      });
+      if (touched.count === 0) {
+        return null;
+      }
     }
 
     // Return admin without passwordHash

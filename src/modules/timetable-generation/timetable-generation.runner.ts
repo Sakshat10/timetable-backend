@@ -212,13 +212,16 @@ export class GenerationRunner {
   async stop(graceSeconds: number = this.deps.config.shutdownGraceSeconds): Promise<{ aborted: number; stillActive: number }> {
     this.stopping = true;
     clearInterval(this.tickTimer);
-    const jobs = [...this.active.values()];
-    for (const job of jobs) job.controller.abort('SHUTDOWN');
-    if (this.dispatching) await this.dispatching.catch(() => undefined);
     let timer: NodeJS.Timeout | undefined;
     const timeout = new Promise<'timeout'>((resolve) => {
       timer = setTimeout(() => resolve('timeout'), graceSeconds * 1000);
     });
+    // Let a dispatch pass that is already inside claimNext finish BEFORE the active jobs are listed: a run claimed by that pass is started after stopping was
+    // set, and must be aborted (and requeued, giving its attempt back) like every other. The wait is bounded by the same grace period, so a hung database
+    // call cannot stall shutdown.
+    if (this.dispatching) await Promise.race([this.dispatching.catch(() => undefined), timeout]);
+    const jobs = [...this.active.values()];
+    for (const job of jobs) job.controller.abort('SHUTDOWN');
     await Promise.race([Promise.allSettled(jobs.map((j) => j.done)), timeout]);
     clearTimeout(timer);
     const stillActive = this.active.size;

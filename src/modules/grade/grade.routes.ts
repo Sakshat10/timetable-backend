@@ -105,6 +105,7 @@ export async function gradeRoutes(app: FastifyInstance): Promise<void> {
           displayOrder: {
             type: 'integer',
             minimum: 1,
+            maximum: 2147483647,
             description: 'Display order (positive integer, must be unique within academic year)',
           },
         },
@@ -335,6 +336,7 @@ export async function gradeRoutes(app: FastifyInstance): Promise<void> {
           displayOrder: {
             type: 'integer',
             minimum: 1,
+            maximum: 2147483647,
             description: 'Display order (positive integer)',
           },
         },

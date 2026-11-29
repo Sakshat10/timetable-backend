@@ -61,6 +61,27 @@ cp .env.example .env     # then edit .env
 | `FRONTEND_URL` | Allowed CORS origin (default `http://localhost:3000`) |
 | `TRUST_PROXY` | Set when the API runs behind a reverse proxy, so rate limits use the real client address |
 | `SETUP_TOKEN_TTL_HOURS` | Lifetime of a school's first-admin setup token (default 24) |
+| `RATE_LIMIT_SCHOOL_REQUESTS_PER_MINUTE` | Authenticated requests per school per minute, per process (default 600) |
+| `RATE_LIMIT_MAX_ENTRIES`, `RATE_LIMIT_CLEANUP_INTERVAL_SECONDS` | Bounds of the in-memory rate-limit counters |
+
+### Rate limits
+
+Counters that must hold across API instances live in PostgreSQL (`rate_limit_counters`) and fail closed (503) if the database cannot answer.
+All answers are `429` with `Retry-After`. Identities are keyed hashes; no address, email or id is stored raw.
+
+| Endpoint(s) | Limit |
+|---|---|
+| `POST /api/admin/login` | 20 **failed** attempts per client address per 15 min (a correct password still signs in; a wrong one then gets 429, and every attempt still costs a password verification), plus a progressive delay (1, 2, 4, 8 s at most) per account after the 3rd wrong password. Never a permanent lock. |
+| `POST /api/admin/register` | 3 per client address per hour |
+| `POST /api/schools` | 3 per client address per 24 hours |
+| `POST /api/timetable-generations` | 6 per school and 3 per admin per 10 min (failed requests are refunded) |
+| `GET /api/timetable-feasibility` | 30 per school per 5 min |
+| both auto-assign endpoints | 20 per school per 5 min (a range is at most 366 days) |
+| `POST /api/timetable-versions/:id/clone` | 10 per school per 10 min |
+| bulk creates and curriculum writes | 30 per school per 5 min |
+| all authenticated requests | 600 per school per minute, per process (in memory) |
+
+Behind a proxy set `TRUST_PROXY`, otherwise all users share the proxy's address. A fixed window can admit up to twice a limit across a window boundary.
 
 Timetable generation has further optional settings (`SOLVER_*`, `GENERATION_*`); see [DEVELOPMENT.md](DEVELOPMENT.md).
 Never commit `.env`; it is git-ignored.

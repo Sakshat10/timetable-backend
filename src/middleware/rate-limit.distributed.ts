@@ -25,15 +25,20 @@ export function setRateLimitKeySecret(secret: string): void {
   keySecret = createHmac('sha256', secret).update('timetable-rate-limit-key-v1').digest();
 }
 
-/** The keyed hash of an identifier (32 hex characters = 128 bits). Throws if the secret was never set: a limiter that cannot key its counters must not run. */
-export function hashIdentifier(identifier: string): string {
+/**
+ * The keyed hash of an identifier (32 hex characters = 128 bits). Throws if the secret was never set: a limiter that cannot key its counters must not run.
+ * With a `purpose` the hash key is separated per purpose (HMAC of the base key and the purpose), so the same identifier hashes differently for the login
+ * throttle and for any other use: a key for one purpose is useless for another.
+ */
+export function hashIdentifier(identifier: string, purpose?: string): string {
   if (!keySecret) throw new Error('Rate-limit key secret is not configured');
-  return createHmac('sha256', keySecret).update(identifier).digest('hex').slice(0, 32);
+  const key = purpose === undefined ? keySecret : createHmac('sha256', keySecret).update(`purpose:${purpose}`).digest();
+  return createHmac('sha256', key).update(identifier).digest('hex').slice(0, 32);
 }
 
-/** "<limiter name>:<keyed hash>". The name is a short fixed label chosen in code, never user input. */
+/** "<limiter name>:<keyed hash>". The name is a short fixed label chosen in code, never user input, and is also the hash purpose. */
 export function counterKey(limiterName: string, identifier: string): string {
-  return `${limiterName}:${hashIdentifier(identifier)}`;
+  return `${limiterName}:${hashIdentifier(identifier, limiterName)}`;
 }
 
 /** The client address as the limiter sees it (IPv4-mapped IPv6 folded, IPv6 bucketed by /64): the same identity the in-memory limiter uses. */
@@ -44,6 +49,10 @@ let defaultStore: RateLimitStore | undefined;
 export function getDefaultRateLimitStore(): RateLimitStore {
   defaultStore ??= new PostgresRateLimitStore(prisma);
   return defaultStore;
+}
+/** Replace the default store (tests inject an unavailable one to prove the failure behaviour of the real routes). Pass undefined to restore. */
+export function setDefaultRateLimitStore(store: RateLimitStore | undefined): void {
+  defaultStore = store;
 }
 
 const STORE_UNAVAILABLE_RETRY_SECONDS = 5;

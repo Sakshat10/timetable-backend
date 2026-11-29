@@ -1,7 +1,8 @@
 import { type FastifyRequest, type FastifyReply } from 'fastify';
 import { adminService } from './admin.service.js';
 import { registerAdminSchema, loginAdminSchema, createAdminSchema, type RegisterAdminInput, type LoginAdminInput, type CreateAdminInput } from './admin.schema.js';
-import { handleError } from '../../utils/errors.js';
+import { AppError, handleError } from '../../utils/errors.js';
+import { loginThrottle } from '../../middleware/auth-rate-limits.js';
 import { sessionCookieAttributes } from '../../config/security.js';
 import { type ApiSuccessResponse } from '../../types/api.js';
 import { type Admin } from '@prisma/client';
@@ -65,9 +66,14 @@ export class AdminController {
     request: FastifyRequest<{ Body: LoginAdminInput }>,
     reply: FastifyReply
   ): Promise<void> {
+    // The throttle's gate (a preHandler) already reserved one unit of this client's failure allowance. Exactly one outcome below settles it:
+    //   success -> give it back and clear the account's failure state; wrong password -> keep it used, count it on the account and delay THIS response;
+    //   anything else (invalid body, server error) -> not an authentication failure, give it back.
+    let identity: { schoolId: string; email: string } | undefined;
     try {
       // Validate request body
       const validatedData = loginAdminSchema.parse(request.body);
+      identity = { schoolId: validatedData.schoolId, email: validatedData.email };
 
       // Login admin
       const { admin, sessionToken } = await adminService.loginAdmin(validatedData);
@@ -78,6 +84,8 @@ export class AdminController {
         maxAge: adminService.getSessionDuration() / 1000, // Convert to seconds
       });
 
+      await loginThrottle.recordSuccess(request, identity.schoolId, identity.email);
+
       const response: ApiSuccessResponse<Omit<Admin, 'passwordHash'>> = {
         success: true,
         message: 'Login successful',
@@ -86,6 +94,8 @@ export class AdminController {
 
       reply.status(200).send(response);
     } catch (error) {
+      if (identity && error instanceof AppError && error.statusCode === 401) await loginThrottle.recordFailure(request, identity.schoolId, identity.email);
+      else await loginThrottle.recordNoVerdict(request);
       handleError(error, reply);
     }
   }

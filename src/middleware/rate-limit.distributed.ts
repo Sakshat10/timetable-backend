@@ -3,7 +3,7 @@ import { type FastifyReply, type FastifyRequest } from 'fastify';
 import prisma from '../config/database.js';
 import { type ApiErrorResponse } from '../types/api.js';
 import { clientKey } from './rate-limit.middleware.js';
-import { PostgresRateLimitStore, type RateLimitStore } from './rate-limit.store.js';
+import { PostgresRateLimitStore, withStoreTimeout, type RateLimitStore } from './rate-limit.store.js';
 
 // ---------------------------------------------------------------------------
 // Distributed (shared PostgreSQL) rate limiting, for the limits that must hold across API instances: authentication and the expensive operations.
@@ -46,21 +46,10 @@ export function getDefaultRateLimitStore(): RateLimitStore {
   return defaultStore;
 }
 
-export const STORE_TIMEOUT_MS = 3_000;
 const STORE_UNAVAILABLE_RETRY_SECONDS = 5;
 
-/** Run a store call with a time limit, so a stalled database cannot hold requests open. The query itself is not cancelled; its result is ignored. */
-export async function withStoreTimeout<T>(work: Promise<T>, timeoutMs: number = STORE_TIMEOUT_MS): Promise<T> {
-  let timer: NodeJS.Timeout | undefined;
-  try {
-    return await Promise.race([
-      work,
-      new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('Rate-limit store timed out')), timeoutMs); timer.unref?.(); }),
-    ]);
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
-}
+// Re-exported for callers that already import them from here
+export { STORE_TIMEOUT_MS, withStoreTimeout } from './rate-limit.store.js';
 
 /** The 429 envelope shared with the in-memory limiter (unchanged contract). */
 export function sendTooManyRequests(reply: FastifyReply, retryAfterSeconds: number): void {

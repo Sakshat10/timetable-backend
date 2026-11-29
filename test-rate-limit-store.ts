@@ -114,8 +114,9 @@ async function main(): Promise<void> {
       check('cleanup deletes in batches (10, then 10)', deleted.join() === '10,10' && (await rowCount(k('cl-old-%'))) === 5, `${deleted} ${await rowCount(k('cl-old-%'))}`);
       check('a live counter is never deleted', (await store1.peek(live))?.count === 1);
       // two instances cleaning at once: together they delete exactly the 5 remaining (SKIP LOCKED: no double count, no error)
+      const expiredBefore = Number((await prisma.$queryRaw<Array<{ n: bigint }>>`SELECT count(*) AS n FROM "rate_limit_counters" WHERE "expiresAt" <= now()`)[0]!.n);
       const both = await Promise.all([store1.cleanupExpired(100), store2.cleanupExpired(100)]);
-      check('two instances cleaning at the same time delete the remainder exactly once between them', both[0]! + both[1]! === 5 && (await rowCount(k('cl-old-%'))) === 0, both.join());
+      check('two instances cleaning at the same time delete every expired row exactly once between them (the 5 left, plus any other test row that expired meanwhile)', expiredBefore >= 5 && both[0]! + both[1]! >= expiredBefore && both[0]! + both[1]! <= expiredBefore + 2 && (await rowCount(k('cl-old-%'))) === 0, `${both.join()} of ${expiredBefore}`);
       // a hit racing with the cleanup of the same expired row: always a clean restart at 1, never an error or a stale count
       const race = k('cl-race');
       let racesOk = true;
@@ -132,7 +133,7 @@ async function main(): Promise<void> {
       await sleep(900);
       handle.stop();
       check('the scheduled cleanup deletes expired rows by itself and reports no error', (await rowCount(k('cl-timer'))) === 0 && errors.length === 0);
-      const broken: RateLimitStore = { hit: async () => { throw new Error('x'); }, peek: async () => null, cleanupExpired: async () => { throw new Error('db down'); } };
+      const broken: RateLimitStore = { hit: async () => { throw new Error('x'); }, peek: async () => null, release: async () => undefined, clear: async () => undefined, cleanupExpired: async () => { throw new Error('db down'); } };
       const seen: unknown[] = [];
       const h2 = startRateLimitCleanup(broken, { intervalMs: 100, onError: (e) => seen.push(e) });
       await sleep(450);
@@ -216,14 +217,14 @@ async function main(): Promise<void> {
         apps.push(app);
         return app;
       };
-      const failing: RateLimitStore = { hit: async () => { throw new Error('connect ECONNREFUSED 10.1.2.3:5432 password=hunter2'); }, peek: async () => null, cleanupExpired: async () => 0 };
+      const failing: RateLimitStore = { hit: async () => { throw new Error('connect ECONNREFUSED 10.1.2.3:5432 password=hunter2'); }, peek: async () => null, release: async () => undefined, clear: async () => undefined, cleanupExpired: async () => 0 };
       const closed = await make(failing).inject({ method: 'POST', url: '/x', remoteAddress: '203.0.113.5' });
       check('DEFAULT: a store failure FAILS CLOSED with 503 and the standard envelope', closed.statusCode === 503 && JSON.parse(closed.body).success === false, `${closed.statusCode} ${closed.body}`);
       check('...with Retry-After and a generic message (no host, port, password or error text)', closed.headers['retry-after'] === '5' && !/ECONNREFUSED|10\.1\.2\.3|hunter2|5432|password/i.test(closed.body), closed.body);
       check('...and the handler never ran (the request was refused)', !closed.body.includes('"ok"'));
       check('the failure is logged server-side with a structured event, the limiter name and the policy', logged.some((l) => l.event === 'rate_limit_store_unavailable' && l.limiter === k('out') && l.policy === 'closed' && /ECONNREFUSED/.test(String(l.err))));
       check('the log line carries no identifier or key (no IP address)', !logged.some((l) => /203\.0\.113\.5/.test(JSON.stringify(l))));
-      const hung: RateLimitStore = { hit: () => new Promise(() => undefined), peek: async () => null, cleanupExpired: async () => 0 };
+      const hung: RateLimitStore = { hit: () => new Promise(() => undefined), peek: async () => null, release: async () => undefined, clear: async () => undefined, cleanupExpired: async () => 0 };
       const t0 = Date.now();
       const timedOut = await make(hung, undefined, 300).inject({ method: 'POST', url: '/x', remoteAddress: '203.0.113.6' });
       check('a store that never answers times out and FAILS CLOSED (503) quickly', timedOut.statusCode === 503 && Date.now() - t0 < 2_000, `${timedOut.statusCode} ${Date.now() - t0}ms`);
@@ -242,6 +243,109 @@ async function main(): Promise<void> {
       const deadRes = await make(new PostgresRateLimitStore(deadPrisma), undefined, 2_000).inject({ method: 'POST', url: '/x', remoteAddress: '203.0.113.9' });
       check('a REAL unreachable database fails closed too (503, no connection details in the body)', deadRes.statusCode === 503 && !/127\.0\.0\.1|nobody|wrong|ECONN/i.test(deadRes.body), `${deadRes.statusCode} ${deadRes.body}`);
       await deadPrisma.$disconnect().catch(() => undefined);
+    }
+
+    // ===============================================================================================================
+    section('I. Timeouts cannot pile up queries or exhaust the pool (bounded in-flight gate)');
+    {
+      const unhandled: unknown[] = [];
+      const onUnhandled = (e: unknown): void => { unhandled.push(e); };
+      process.on('unhandledRejection', onUnhandled);
+      // a fake database whose queries stay pending until released, so every call is a real "stalled query"
+      const pending: Array<{ resolve: () => void; reject: () => void }> = [];
+      let sent = 0;
+      const stalled = () => { sent++; return new Promise((resolve, reject) => { pending.push({ resolve: () => resolve([{ count: 1, retry_after: 1 }]), reject: () => reject(new Error('late failure')) }); }); };
+      const fake = { $queryRaw: stalled, $executeRaw: stalled } as never;
+      const store = new PostgresRateLimitStore(fake, { timeoutMs: 50, maxInFlight: 3, maxWaiting: 10 });
+
+      const wave1 = await Promise.allSettled(Array.from({ length: 30 }, (_, i) => store.hit(`${PREFIX}-t${i}`, 1000)));
+      const timedOut = wave1.filter((r) => r.status === 'rejected' && /timed out/.test(String((r as PromiseRejectedResult).reason.message))).length;
+      const refused = wave1.filter((r) => r.status === 'rejected' && (r as PromiseRejectedResult).reason?.name === 'StoreOverloadedError').length;
+      check('30 concurrent calls against a stalled database: only 3 queries are SENT, 13 time out (3 sent + 10 that waited), 17 are refused at once', sent === 3 && timedOut === 13 && refused === 17, `sent=${sent} timedOut=${timedOut} refused=${refused}`);
+      check('the slots stay occupied after the callers gave up (the queries really are still pending)', store.inFlight === 3);
+      for (let wave = 0; wave < 5; wave++) await Promise.allSettled(Array.from({ length: 20 }, (_, i) => store.hit(`${PREFIX}-w${wave}-${i}`, 1000)));
+      check('REPEATED timeouts (5 more waves of 20) send NO further query: still exactly 3 outstanding, and no caller is left waiting', sent === 3 && store.inFlight === 3 && (store as unknown as { gate: { queued: number } }).gate.queued === 0, `sent=${sent} inFlight=${store.inFlight}`);
+      const others = await Promise.allSettled([store.peek(`${PREFIX}-p`), store.release(`${PREFIX}-p`), store.clear(`${PREFIX}-p`), store.cleanupExpired(5)]);
+      check('every operation type (peek, release, clear, cleanup) fails the same way while the database is stalled, and sends nothing', others.every((r) => r.status === 'rejected') && sent === 3);
+
+      pending[0]!.resolve(); pending[1]!.reject(); pending[2]!.resolve(); // the stalled queries finally end: two normally, one with an error
+      await sleep(30);
+      check('RECOVERY: when the stalled queries end, every slot is freed (inFlight 0)', store.inFlight === 0, String(store.inFlight));
+      const fresh = store.hit(`${PREFIX}-fresh`, 1000);
+      await sleep(5);
+      pending[3]?.resolve();
+      const freshState = await fresh.catch(() => null);
+      check('...and the store works again: a new call is sent and answered', sent === 4 && freshState?.count === 1, `sent=${sent}`);
+      check('a query that fails AFTER its caller timed out raises no unhandled rejection', unhandled.length === 0, String(unhandled.length));
+
+      // no leak over many cycles: each cycle stalls for 20 ms while the caller gives up after 5 ms
+      let cycleSent = 0;
+      const slowDb = { $queryRaw: () => { cycleSent++; return new Promise((resolve) => setTimeout(() => resolve([{ count: 1, retry_after: 1 }]), 20)); }, $executeRaw: () => Promise.resolve(0) } as never;
+      const cycleStore = new PostgresRateLimitStore(slowDb, { timeoutMs: 5, maxInFlight: 4, maxWaiting: 20 });
+      let peak = 0;
+      for (let round = 0; round < 40; round++) {
+        await Promise.allSettled(Array.from({ length: 10 }, (_, i) => cycleStore.hit(`${PREFIX}-c${round}-${i}`, 1000)));
+        peak = Math.max(peak, cycleStore.inFlight);
+        await sleep(25);
+      }
+      check('400 calls over 40 rounds: never more than 4 outstanding, and everything is released at the end (no leak)', peak <= 4 && cycleStore.inFlight === 0 && (cycleStore as unknown as { gate: { queued: number } }).gate.queued === 0, `peak=${peak} inFlight=${cycleStore.inFlight} sent=${cycleSent}`);
+      process.off('unhandledRejection', onUnhandled);
+
+      // the same against a REAL small connection pool (3 connections): a slow database, a storm of calls, a 40 ms caller timeout
+      const smallPool = new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 3 });
+      const smallPrisma = new PrismaClient({ adapter: new PrismaPg(smallPool), log: [] });
+      let realSent = 0;
+      let peakConnections = 0;
+      const slowReal = {
+        $queryRaw: async (...args: unknown[]) => { realSent++; await sleep(250); peakConnections = Math.max(peakConnections, smallPool.totalCount); return (smallPrisma.$queryRaw as (...a: unknown[]) => Promise<unknown>)(...args); },
+        $executeRaw: (...args: unknown[]) => (smallPrisma.$executeRaw as (...a: unknown[]) => Promise<unknown>)(...args),
+      } as never;
+      const realStore = new PostgresRateLimitStore(slowReal, { timeoutMs: 40, maxInFlight: 2, maxWaiting: 50 });
+      const storm = await Promise.allSettled(Array.from({ length: 300 }, (_, i) => realStore.hit(`${PREFIX}-real${i % 5}`, 5_000)));
+      check('real pool, 300 concurrent calls against a slow database: only 2 queries are sent, the rest are refused or time out (none succeed)', realSent === 2 && storm.every((r) => r.status === 'rejected'), `sent=${realSent}`);
+      await sleep(700);
+      check('after the slow queries finish: nothing outstanding, no connection waiting, no more than the pool size ever open', realStore.inFlight === 0 && smallPool.waitingCount === 0 && peakConnections <= 3 && smallPool.totalCount <= 3, `inFlight=${realStore.inFlight} waiting=${smallPool.waitingCount} total=${smallPool.totalCount}`);
+      const healthy = new PostgresRateLimitStore(smallPrisma, { timeoutMs: 2_000, maxInFlight: 2 });
+      const results = await Promise.all(Array.from({ length: 20 }, () => healthy.hit(`${PREFIX}-after`, 60_000)));
+      check('the same pool serves the store normally afterwards (20 parallel hits -> counts 1..20)', results.map((r) => r.count).sort((a, b) => a - b).join() === Array.from({ length: 20 }, (_, i) => i + 1).join());
+      await smallPrisma.$disconnect();
+      await smallPool.end().catch(() => undefined);
+
+      // through the limiter: an overloaded store fails closed like any store failure
+      const logged: Array<Record<string, unknown>> = [];
+      const app = Fastify({ logger: false });
+      apps.push(app);
+      app.addHook('onRequest', async (request) => { (request.log as unknown as { error: (o: Record<string, unknown>) => void }).error = (o) => { logged.push(o); }; });
+      const jammed = new PostgresRateLimitStore({ $queryRaw: () => new Promise(() => undefined), $executeRaw: () => new Promise(() => undefined) } as never, { timeoutMs: 30, maxInFlight: 1, maxWaiting: 0 });
+      app.post('/x', { preHandler: createDistributedRateLimiter({ name: k('jam'), max: 5, windowMs: 60_000, identify: (r) => `ip:${r.ip}`, store: jammed }) }, async () => ({ ok: true }));
+      const first = await app.inject({ method: 'POST', url: '/x', remoteAddress: '203.0.113.50' });
+      const second = await app.inject({ method: 'POST', url: '/x', remoteAddress: '203.0.113.51' });
+      check('through the limiter: the stalled call and the refused (overloaded) call both fail CLOSED with 503', first.statusCode === 503 && second.statusCode === 503 && !second.body.includes('"ok"'));
+      check('the overload is logged as a structured store failure', logged.some((l) => l.event === 'rate_limit_store_unavailable' && /overloaded/i.test(String(l.err))) && logged.some((l) => /timed out/i.test(String(l.err))));
+    }
+
+    // ===============================================================================================================
+    section('J. release and clear');
+    {
+      const key = k('rel');
+      await store1.hit(key, 60_000); await store1.hit(key, 60_000); await store1.hit(key, 60_000);
+      await store1.release(key);
+      check('release gives one hit back (3 -> 2)', (await store1.peek(key))?.count === 2);
+      await store1.release(key); await store1.release(key); await store1.release(key);
+      check('release never goes below 0', (await store1.peek(key))?.count === 0);
+      check('release of a key that does not exist is harmless and creates nothing', (await store1.release(k('rel-missing')), (await rowCount(k('rel-missing'))) === 0));
+      const gone = k('gone');
+      await store1.hit(gone, 60_000);
+      await store1.clear(gone);
+      check('clear deletes the counter (the next hit starts at 1)', (await store1.peek(gone)) === null && (await store1.hit(gone, 60_000)).count === 1);
+      const dying = k('rel-expired');
+      await store1.hit(dying, 1_000);
+      await sleep(1_100);
+      await store1.release(dying);
+      check('release does not touch an expired window (it is simply absent)', (await store1.peek(dying)) === null);
+      const results = await Promise.all(Array.from({ length: 30 }, () => store1.hit(k('rel-par'), 60_000)));
+      await Promise.all(results.slice(0, 10).map(() => store1.release(k('rel-par'))));
+      check('10 parallel releases after 30 parallel hits leave exactly 20', (await store1.peek(k('rel-par')))?.count === 20);
     }
 
     // ===============================================================================================================

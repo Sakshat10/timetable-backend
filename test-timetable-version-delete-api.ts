@@ -203,7 +203,7 @@ async function main(): Promise<void> {
       const deleted = !(await prisma.timetableVersion.findUnique({ where: { id: pubNow } }));
       // two legal outcomes: (delete wins) old gone, nothing published, challenger still a draft, publish refused; (publish wins) old archived and kept, challenger published, delete refused
       const deleteWon = r1.status === 200 && deleted && pubAfter.length === 0 && (await version(challenger)).status === 'DRAFT' && r2.status === 409;
-      const publishWon = r2.status === 200 && !deleted && (await version(pubNow)).status === 'ARCHIVED' && pubAfter.join() === challenger && r1.status === 409 && code(r1 as Reply) === 'STATUS_CHANGED';
+      const publishWon = r2.status === 200 && !deleted && (await version(pubNow)).status === 'ARCHIVED' && pubAfter.join() === challenger && r1.status === 409 && ['STATUS_CHANGED', 'VERSION_HAS_HISTORY'].includes(code(r1 as Reply) ?? ''); // both are legal refusals of the delete: the version changed under it (publish took the year lock first), or it ran first and found cover history made from the then-published version
       if (!deleteWon && !publishWon) consistent = false;
       if (r1.status >= 500 || r2.status >= 500) noError = false;
       outcomes += `${deleteWon ? 'D' : publishWon ? 'P' : '?'}(${r1.status}/${r2.status}) `;

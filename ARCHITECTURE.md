@@ -121,6 +121,13 @@ grade**, every stream included: unchanged meaning, existing rows untouched); or,
 The Python solver receives only validated (section, subject, teacher) tuples, so eligibility is enforced before it runs, not inside it; the timetable editor can only move
 lessons (a teacher can never be swapped in).
 
+### Teacher workload capacity
+A teacher's weekly capacity is decided in one place (`src/utils/teacher-capacity.ts`): `min(teachers.maxWeeklyPeriods ?? 32, weekly slots)`; 32 is both the default and the ceiling (it is also in the solver
+contract). Feasibility uses each teacher's own capacity and counts it **once** across subjects, grades and streams (the pooled max-flow check works on teacher nodes; `breakdown.subjectCapacity`
+reports each subject's demand against the union of its eligible teachers). The generation normalizer passes the same value to the allocator, the locks and the solver as `weeklyCapacity`, and the
+validators and the baseline already enforce it per teacher, so no teacher is scheduled beyond their maximum. Changing a maximum assigns nothing and never touches a published timetable; lowering it below
+workload already carried (assignments or published lessons) is refused.
+
 ### Schedule model
 A school's weekly schedule (`schedule-config`) is: working days, periods per day and one break position per day
 (`breakAfterPeriod`). There are no clock times. The break is not a teaching period; it only ends a run of consecutive lessons.

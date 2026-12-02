@@ -22,6 +22,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added - Teacher workload capacity (migration 20261202090000_add_teacher_max_weekly_periods)
+- New optional column `teachers.maxWeeklyPeriods` (1..32, CHECK constraint; NULL = the system default of 32). **Additive only**: no existing row changes and every existing teacher keeps the 32-period limit.
+- New endpoints: `GET /api/teachers/:id/workload?academicYearId=`, `PATCH /api/teachers/:id/workload` (`{maxWeeklyPeriods: 1..32 | null}`), `GET /api/teacher-workloads?academicYearId=` (maximum, assigned, scheduled and available periods; totals).
+- Feasibility and generation use each teacher's own maximum: allocation, capacity checks, locks, and the solver's per-teacher `weeklyCapacity` (the validators enforce it): no teacher is scheduled beyond it. Teachers without a configured maximum produce exactly the same solver input as before.
+- Shared capacity is counted once per teacher (pooled check); new `breakdown.subjectCapacity` per subject (demand vs the union of eligible teachers' remaining capacity); a group error carries the subject-wide figures when the subject has several groups.
+- Lowering a maximum below the workload already carried in a DRAFT/ACTIVE year (assignments or published lessons) is refused (409); raising one assigns nothing and never touches published timetables.
+
 ### Added - Stream-level teacher eligibility (migration 20261201090000_add_teacher_subject_streams)
 - New table `teacher_subject_streams` (`teacherSubjectId`, `streamId`; unique together; cascade with the link and the stream). **Additive only**: `teacher_subject_grades` and every existing row are untouched, and a grade row still means the whole grade, every stream included.
 - New endpoints: `GET|POST|PUT /api/teacher-subjects/:teacherSubjectId/streams`, `DELETE .../streams/:streamId`, and `GET .../eligibility` (gradeScope + whole grades + streams in one answer). `GET /api/teachers/:id/subjects` gains `streamEligibility` (additive).

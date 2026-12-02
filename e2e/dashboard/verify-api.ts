@@ -257,6 +257,7 @@ for (const x of exchanges) {
   lines.push(`Response **${x.status}** shape:`, '```ts', typeOf([x.response], ''), '```', '', 'Example (trimmed):', '```json', JSON.stringify(trim(x.response), null, 2), '```', '');
 }
 lines.push(readFileSync(join(here, 'stream-eligibility-contracts.md'), 'utf8'), ''); // hand-maintained appendix: write operations, captured from real responses
+lines.push(readFileSync(join(here, 'teacher-workload-contracts.md'), 'utf8'), ''); // hand-maintained appendix: teacher workload capacity, captured from real responses
 writeFileSync(join(here, 'API_CONTRACTS.md'), lines.join('\n'));
 writeFileSync(join(here, '.run', 'api-contracts.json'), JSON.stringify(exchanges, null, 2));
 console.log(`\nwrote e2e/dashboard/API_CONTRACTS.md (${exchanges.length} exchanges) and .run/api-contracts.json`);

@@ -19,6 +19,7 @@
 // ---------------------------------------------------------------------------
 import { maxFlowBipartite } from './timetable-feasibility.maxflow.js';
 import { EligibilityIndex } from '../../utils/teacher-eligibility.js';
+import { effectiveMaxWeeklyPeriods, isValidWeeklyLimit, weeklyCapacityOf } from '../../utils/teacher-capacity.js';
 import { allocateTeachers } from './teacher-allocator.js';
 import { requirementAppliesToSection } from './requirement-applicability.js';
 import {
@@ -29,6 +30,7 @@ import {
   type FeasibilityIssue,
   type FeasibilityReportCore,
   type SectionBreakdownRow,
+  type SubjectCapacityBreakdownRow,
   type SubjectGroupBreakdownRow,
   type TeacherBreakdownRow,
 } from './timetable-feasibility.schema.js';
@@ -60,7 +62,7 @@ export interface SchedulingInput {
   }>;
   assignments: Array<{ id: string; sectionId: string; subjectRequirementId: string; teacherId: string }>;
   /** The school's teachers plus any teacher referenced by an assignment. */
-  teachers: Array<{ id: string; schoolId: string; name: string; isActive: boolean }>;
+  teachers: Array<{ id: string; schoolId: string; name: string; isActive: boolean; /** The teacher's configured weekly maximum (1..32); null/absent = not configured, the system default applies. */ maxWeeklyPeriods?: number | null }>;
   /** Teacher <-> subject links with the grades (of this academic year) the link is eligible for. */
   teacherSubjects: Array<{ teacherId: string; subjectId: string; gradeIds: string[]; /** Streams (of this year) the link is eligible for, ONE stream each; a grade in gradeIds covers all its streams. Absent: none. */ streamIds?: string[]; /** gradeScope ALL_GRADES: eligible for every grade regardless of gradeIds. Absent means SELECTED_GRADES. */ allGrades?: boolean }>;
 }
@@ -171,6 +173,12 @@ export function analyzeFeasibility(raw: SchedulingInput): FeasibilityReportCore 
   // A teacher cannot teach more periods than the week has slots, nor more than the normal workload.
   const teacherCapacity = weeklySlots === null ? MAX_TEACHER_PERIODS_PER_WEEK : Math.min(MAX_TEACHER_PERIODS_PER_WEEK, weeklySlots);
   const capacityLimitSource = teacherCapacity === MAX_TEACHER_PERIODS_PER_WEEK ? 'MAX_WORKLOAD' : 'WEEKLY_SLOTS';
+  // A teacher's OWN capacity: their configured weekly maximum (default: the system limit above), never more than the week has slots (src/utils/teacher-capacity.ts).
+  // Teachers without a configured maximum have exactly `teacherCapacity`, so nothing changes for them.
+  const configuredMax = (teacherId: string): number | null => { const v = teacherById.get(teacherId)?.maxWeeklyPeriods; return isValidWeeklyLimit(v) ? v : null; };
+  const capacityOf = (teacherId: string): number => weeklyCapacityOf(teacherById.get(teacherId)?.maxWeeklyPeriods, weeklySlots);
+  const limitSourceOf = (teacherId: string): 'WEEKLY_SLOTS' | 'TEACHER_MAX' | 'MAX_WORKLOAD' =>
+    capacityOf(teacherId) < effectiveMaxWeeklyPeriods(configuredMax(teacherId)) ? 'WEEKLY_SLOTS' : configuredMax(teacherId) !== null ? 'TEACHER_MAX' : 'MAX_WORKLOAD';
 
   if (input.academicYear.status !== 'DRAFT') {
     addWarning('ACADEMIC_YEAR_NOT_DRAFT', yearEntity,
@@ -398,16 +406,20 @@ export function analyzeFeasibility(raw: SchedulingInput): FeasibilityReportCore 
   for (const [teacherId, load] of [...loadByTeacher.entries()].sort((a, b) => compare(teacherLabel(a[0]), teacherLabel(b[0])) || compare(a[0], b[0]))) {
     if (!schoolTeacherIds.has(teacherId)) continue;
     const entity: FeasibilityEntity = { type: 'TEACHER', id: teacherId, label: teacherLabel(teacherId) };
-    if (load > teacherCapacity) {
+    const capacity = capacityOf(teacherId);
+    const source = limitSourceOf(teacherId);
+    if (load > capacity) {
       addError('TEACHER_CAPACITY_EXCEEDED', entity,
-        `${teacherLabel(teacherId)} is assigned ${load} periods per week but can teach at most ${teacherCapacity}` +
-          (capacityLimitSource === 'WEEKLY_SLOTS' ? ` (the schedule only has ${weeklySlots} weekly slots).` : ` (the ${MAX_TEACHER_PERIODS_PER_WEEK}-period weekly workload limit).`),
-        `Reassign at least ${load - teacherCapacity} period(s) of this teacher's sections to other eligible teachers.`,
-        { assignedPeriods: load, capacity: teacherCapacity, excess: load - teacherCapacity, limitSource: capacityLimitSource, maxWorkload: MAX_TEACHER_PERIODS_PER_WEEK, weeklySlots });
-    } else if (load === teacherCapacity && load > 0) {
+        `${teacherLabel(teacherId)} is assigned ${load} periods per week but can teach at most ${capacity}` +
+          (source === 'WEEKLY_SLOTS' ? ` (the schedule only has ${weeklySlots} weekly slots).` : source === 'TEACHER_MAX' ? ` (this teacher's configured weekly maximum).` : ` (the ${MAX_TEACHER_PERIODS_PER_WEEK}-period weekly workload limit).`),
+        source === 'TEACHER_MAX'
+          ? `Reassign at least ${load - capacity} period(s) of this teacher's sections to other eligible teachers, or raise this teacher's maximum weekly periods (up to ${MAX_TEACHER_PERIODS_PER_WEEK}).`
+          : `Reassign at least ${load - capacity} period(s) of this teacher's sections to other eligible teachers.`,
+        { assignedPeriods: load, capacity, excess: load - capacity, limitSource: source, maxWorkload: MAX_TEACHER_PERIODS_PER_WEEK, weeklySlots, ...(configuredMax(teacherId) !== null ? { maxWeeklyPeriods: configuredMax(teacherId) } : {}) });
+    } else if (load === capacity && load > 0) {
       addWarning('TEACHER_AT_FULL_CAPACITY', entity,
         `${teacherLabel(teacherId)} is assigned exactly ${load} periods, their full weekly capacity.`,
-        'Generation is possible but leaves this teacher no slack.', { assignedPeriods: load, capacity: teacherCapacity });
+        'Generation is possible but leaves this teacher no slack.', { assignedPeriods: load, capacity });
     }
   }
 
@@ -433,7 +445,7 @@ export function analyzeFeasibility(raw: SchedulingInput): FeasibilityReportCore 
     group.sections.add(u.section.id);
     groups.set(key, group);
   }
-  const remaining = (teacherId: string): number => Math.max(0, teacherCapacity - (loadByTeacher.get(teacherId) ?? 0));
+  const remaining = (teacherId: string): number => Math.max(0, capacityOf(teacherId) - (loadByTeacher.get(teacherId) ?? 0));
   const activeSchoolTeachers = input.teachers.filter((t) => t.schoolId === input.schoolId && t.isActive);
   const eligibleFor = (gradeId: string, streamId: string | null, subjectId: string): string[] =>
     activeSchoolTeachers.filter((t) => canTeach(t.id, subjectId, gradeId, streamId)).map((t) => t.id);
@@ -442,8 +454,15 @@ export function analyzeFeasibility(raw: SchedulingInput): FeasibilityReportCore 
   const orderedGroups = [...groups.values()].sort((a, b) =>
     (gradeOrder.get(a.gradeId) ?? 0) - (gradeOrder.get(b.gradeId) ?? 0) || compare(subjectName(a.subjectId), subjectName(b.subjectId)) || compare(a.key, b.key));
   const flowCandidates: Group[] = [];
+  for (const group of orderedGroups) group.eligible = eligibleFor(group.gradeId, group.streamId, group.subjectId);
+  // The whole SUBJECT across its grades and streams, every eligible teacher counted once: a group that fails on its own is only part of the picture when other groups of the
+  // same subject compete for the same teachers, so its error also carries the subject-wide figures (only when the subject has more than one group; single-group errors are unchanged).
+  const subjectAggregate = (subjectId: string): { groups: number; demand: number; capacity: number } => {
+    const same = orderedGroups.filter((g) => g.subjectId === subjectId);
+    const teachers = new Set(same.flatMap((g) => g.eligible));
+    return { groups: same.length, demand: same.reduce((n, g) => n + g.demand, 0), capacity: [...teachers].reduce((n, id) => n + remaining(id), 0) };
+  };
   for (const group of orderedGroups) {
-    group.eligible = eligibleFor(group.gradeId, group.streamId, group.subjectId);
     const entity: FeasibilityEntity = { type: 'SUBJECT_GROUP', id: group.key, label: `${gradeName(group.gradeId)} · ${subjectName(group.subjectId)}${streamSuffix(group.streamId)}` };
     if (group.eligible.length === 0) {
       addError('NO_ELIGIBLE_TEACHER', entity,
@@ -459,7 +478,8 @@ export function analyzeFeasibility(raw: SchedulingInput): FeasibilityReportCore 
         `Make more teachers eligible, or reduce this subject's demand by ${group.demand - available} period(s).`,
         {
           kind: 'GROUP', unassignedPeriods: group.demand, remainingCapacity: available, shortfall: group.demand - available,
-          eligibleTeachers: group.eligible.map((id) => ({ teacherId: id, name: teacherLabel(id), currentLoad: loadByTeacher.get(id) ?? 0, remainingCapacity: remaining(id) })),
+          ...(subjectAggregate(group.subjectId).groups > 1 ? (() => { const a = subjectAggregate(group.subjectId); return { subjectGroups: a.groups, subjectUnassignedPeriods: a.demand, subjectRemainingCapacity: a.capacity, subjectShortfall: Math.max(0, a.demand - a.capacity) }; })() : {}),
+          eligibleTeachers: group.eligible.map((id) => ({ teacherId: id, name: teacherLabel(id), currentLoad: loadByTeacher.get(id) ?? 0, remainingCapacity: remaining(id), ...(configuredMax(id) !== null ? { maxWeeklyPeriods: configuredMax(id) } : {}) })),
         });
       continue;
     }
@@ -489,7 +509,7 @@ export function analyzeFeasibility(raw: SchedulingInput): FeasibilityReportCore 
         {
           kind: 'POOLED', unassignedPeriods: demand, remainingCapacity: capacity, shortfall: demand - capacity,
           groups: badGroups.map((g) => ({ gradeId: g.gradeId, grade: gradeName(g.gradeId), ...(g.streamId !== null ? { streamId: g.streamId } : {}), subjectId: g.subjectId, subject: subjectName(g.subjectId), unassignedPeriods: g.demand })),
-          teachers: badTeachers.map((id) => ({ teacherId: id, name: teacherLabel(id), currentLoad: loadByTeacher.get(id) ?? 0, remainingCapacity: remaining(id) })),
+          teachers: badTeachers.map((id) => ({ teacherId: id, name: teacherLabel(id), currentLoad: loadByTeacher.get(id) ?? 0, remainingCapacity: remaining(id), ...(configuredMax(id) !== null ? { maxWeeklyPeriods: configuredMax(id) } : {}) })),
           note: 'Computed with a max-flow relaxation that treats demand as divisible: it proves impossibility but its absence does not prove feasibility.',
         });
     }
@@ -503,7 +523,7 @@ export function analyzeFeasibility(raw: SchedulingInput): FeasibilityReportCore 
     const allocUnits = units
       .filter((u) => u.assignment === null && inFlow.has(groupKeyOf(u.requirement.gradeId, u.requirement.streamId ?? null, u.requirement.subjectId)) && u.requirement.periodsPerWeek <= teacherCapacity)
       .map((u) => ({ key: `${u.section.id}|${u.requirement.id}`, periods: u.requirement.periodsPerWeek, candidates: eligibleFor(u.requirement.gradeId, u.requirement.streamId ?? null, u.requirement.subjectId), unit: u }));
-    const allocation = allocateTeachers({ units: allocUnits, teacherCapacity, fixedLoad: loadByTeacher });
+    const allocation = allocateTeachers({ units: allocUnits, teacherCapacity, capacityByTeacher: new Map(input.teachers.map((t) => [t.id, capacityOf(t.id)] as const)), fixedLoad: loadByTeacher });
     const failedByRequirement = new Map<string, Unit[]>();
     for (const key of allocation.unplaceable) {
       const unit = allocUnits.find((a) => a.key === key)!.unit;
@@ -539,7 +559,7 @@ export function analyzeFeasibility(raw: SchedulingInput): FeasibilityReportCore 
       return {
         id, name: t?.name ?? id, isActive: t?.isActive ?? false, belongsToSchool: t?.schoolId === input.schoolId,
         assignmentCount: assignmentCountByTeacher.get(id) ?? 0, assignedPeriods: loadByTeacher.get(id) ?? 0,
-        capacity: teacherCapacity, remainingCapacity: remaining(id),
+        capacity: capacityOf(id), remainingCapacity: remaining(id),
       };
     })
     .sort((a, b) => compare(a.name, b.name) || compare(a.id, b.id));
@@ -564,6 +584,23 @@ export function analyzeFeasibility(raw: SchedulingInput): FeasibilityReportCore 
     })
     .sort((a, b) => (gradeOrder.get(a.gradeId) ?? 0) - (gradeOrder.get(b.gradeId) ?? 0) || compare(a.subjectName, b.subjectName) || compare(a.subjectId, b.subjectId) || compare(a.streamName ?? '', b.streamName ?? ''));
 
+  // Per SUBJECT, across all its grades and streams: the union of the eligible teachers' remaining capacity, every teacher counted ONCE (shared weekly capacity).
+  const bySubject = new Map<string, { groups: number; sections: Set<string>; demand: number; eligible: Set<string> }>();
+  for (const g of groups.values()) {
+    const entry = bySubject.get(g.subjectId) ?? { groups: 0, sections: new Set<string>(), demand: 0, eligible: new Set<string>() };
+    entry.groups += 1;
+    g.sections.forEach((sid) => entry.sections.add(sid));
+    entry.demand += g.demand;
+    g.eligible.forEach((tid) => entry.eligible.add(tid));
+    bySubject.set(g.subjectId, entry);
+  }
+  const subjectCapacityRows: SubjectCapacityBreakdownRow[] = [...bySubject.entries()]
+    .map(([subjectId, e]): SubjectCapacityBreakdownRow => {
+      const available = [...e.eligible].reduce((sum, id) => sum + remaining(id), 0);
+      return { subjectId, subjectName: subjectName(subjectId), groupCount: e.groups, sectionCount: e.sections.size, unassignedPeriods: e.demand, eligibleTeacherCount: e.eligible.size, eligibleRemainingCapacity: available, shortfall: Math.max(0, e.demand - available) };
+    })
+    .sort((a, b) => compare(a.subjectName, b.subjectName) || compare(a.subjectId, b.subjectId));
+
   // -------------------------------------------------------------------------
   // 8. Result (deterministic ordering)
   // -------------------------------------------------------------------------
@@ -585,7 +622,7 @@ export function analyzeFeasibility(raw: SchedulingInput): FeasibilityReportCore 
     },
     errors,
     warnings,
-    breakdown: { sections: sectionRows, teachers: teacherRows, subjectGroups: groupRows },
+    breakdown: { sections: sectionRows, teachers: teacherRows, subjectGroups: groupRows, subjectCapacity: subjectCapacityRows },
     notChecked: NOT_CHECKED,
   };
 }

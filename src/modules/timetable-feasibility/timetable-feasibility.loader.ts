@@ -66,7 +66,7 @@ export async function loadSchedulingInput(schoolId: string, academicYearId: stri
           sectionId: true,
           subjectRequirementId: true,
           teacherId: true,
-          teacher: { select: { id: true, schoolId: true, name: true, isActive: true } },
+          teacher: { select: { id: true, schoolId: true, name: true, isActive: true, maxWeeklyPeriods: true } },
         },
       });
       const usedByYear = { subjectRequirements: { some: { grade: inYear } } };
@@ -76,7 +76,7 @@ export async function loadSchedulingInput(schoolId: string, academicYearId: stri
       });
       const schoolTeachers = await tx.teacher.findMany({
         where: { schoolId },
-        select: { id: true, schoolId: true, name: true, isActive: true },
+        select: { id: true, schoolId: true, name: true, isActive: true, maxWeeklyPeriods: true },
       });
       const teacherSubjects = await tx.teacherSubject.findMany({
         where: { teacher: { schoolId }, subject: usedByYear },

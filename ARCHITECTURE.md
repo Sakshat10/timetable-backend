@@ -66,7 +66,7 @@ are requeued) and disconnects Prisma.
   referenced record belongs to that school: an unknown id is `404`, a record of another school is `403`. There is a single admin
   role; every admin of a school has the same permissions.
 - **Rate limits** (in memory, per client address and per process): login 5 per 15 minutes, admin registration 3 per hour, school
-  creation 1 per 24 hours. `TRUST_PROXY` controls which proxy headers determine the client address; run one instance, or enforce
+  creation 3 per 24 hours. `TRUST_PROXY` controls which proxy headers determine the client address; run one instance, or enforce
   limits at the proxy as well.
 
 ## 4. Module organisation
@@ -85,7 +85,7 @@ Larger modules split pure logic into `*.core.ts` files (no database, no clock) s
 | Group | Modules |
 |---|---|
 | Identity | `school`, `admin` |
-| School structure | `academic-year`, `grade`, `stream`, `section`, `subject`, `teacher`, `teacher-subject`, `teacher-subject-grade` |
+| School structure | `academic-year`, `grade`, `stream`, `section`, `subject`, `teacher`, `teacher-subject`, `teacher-subject-grade`, `teacher-subject-stream` |
 | Teaching configuration | `subject-requirement`, `section-subject-teacher`, `curriculum` |
 | Schedule | `schedule-config` |
 | Timetabling | `timetable-feasibility`, `timetable-generation`, `timetable-version` |
@@ -110,6 +110,16 @@ Shared code: `src/config` (database client, Swagger, security configuration), `s
 - Schema changes are SQL migrations in `prisma/migrations/`.
 
 ## 6. Timetable generation
+
+### Teacher eligibility (grade and stream)
+Who may teach a subject in a section is decided in **one place** (`src/utils/teacher-eligibility.ts`, `EligibilityIndex`) and applied by feasibility, the generation
+normalizer (pinned assignments and automatic allocation), publishing and the substitution ranking; the manual assignment API applies the same rule in SQL under row locks.
+A teacher-subject link covers a section when **any** of these holds: `gradeScope = ALL_GRADES`; a `teacher_subject_grades` row for the section's grade (the **whole
+grade**, every stream included: unchanged meaning, existing rows untouched); or, for a streamed section, a `teacher_subject_streams` row for the section's **own stream**
+(that stream only). A stream row is redundant where the grade is already covered, so the API refuses it (409) and adding a grade row later removes that grade's stream rows
+(the whole grade takes precedence). In a grade where stream rows exist, feasibility checks unassigned demand per stream; elsewhere reports and messages are unchanged.
+The Python solver receives only validated (section, subject, teacher) tuples, so eligibility is enforced before it runs, not inside it; the timetable editor can only move
+lessons (a teacher can never be swapped in).
 
 ### Schedule model
 A school's weekly schedule (`schedule-config`) is: working days, periods per day and one break position per day

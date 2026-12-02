@@ -142,4 +142,4 @@ export function createRateLimiter(name: string, maxRequests: number, windowMs: n
 // Pre-configured rate limiters
 export const authRateLimiter = createRateLimiter('auth', 5, 15 * 60 * 1000); // 5 requests per 15 minutes
 export const registrationRateLimiter = createRateLimiter('registration', 3, 60 * 60 * 1000); // 3 requests per hour
-export const schoolCreationRateLimiter = createRateLimiter('school-creation', 1, 24 * 60 * 60 * 1000); // 1 school per 24 hours
+export const schoolCreationRateLimiter = createRateLimiter('school-creation', 3, 24 * 60 * 60 * 1000); // 3 schools per 24 hours (temporarily raised from 1)

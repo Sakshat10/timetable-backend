@@ -119,8 +119,10 @@ export interface LockContext {
   assignments: ReadonlyArray<{ id: string; sectionId: string; subjectRequirementId: string; teacherId: string; periodsPerWeek: number }>;
   workingDays: ReadonlySet<string>;
   periodsPerDay: number;
-  /** min(32, weekly slots): the most periods any teacher may teach per week. */
+  /** min(32, weekly slots): the most periods a teacher without a configured maximum may teach per week. */
   teacherCapacity: number;
+  /** A teacher's OWN capacity where it differs (configured maximum). Missing = teacherCapacity. */
+  capacityByTeacher?: ReadonlyMap<string, number>;
 }
 
 export interface ResolvedLocks {
@@ -204,9 +206,10 @@ export function resolveLocks(locks: readonly FrozenLock[], context: LockContext)
       issue('LOCKED_ENTRY_EXCEEDS_REQUIREMENT', `${locked} lessons are locked but the requirement needs only ${assignment.periodsPerWeek} per week`, lock, { locked, periodsPerWeek: assignment.periodsPerWeek });
     }
     const teacherLocked = perTeacher.get(assignment.teacherId) ?? 0;
-    if (teacherLocked > context.teacherCapacity && !reportedTeacher.has(assignment.teacherId)) {
+    const teacherCapacity = context.capacityByTeacher?.get(assignment.teacherId) ?? context.teacherCapacity;
+    if (teacherLocked > teacherCapacity && !reportedTeacher.has(assignment.teacherId)) {
       reportedTeacher.add(assignment.teacherId);
-      issue('LOCKED_ENTRY_CAPACITY_EXCEEDED', `${teacherLocked} locked lessons exceed the teacher's weekly capacity of ${context.teacherCapacity}`, lock, { locked: teacherLocked, capacity: context.teacherCapacity, teacherId: assignment.teacherId });
+      issue('LOCKED_ENTRY_CAPACITY_EXCEEDED', `${teacherLocked} locked lessons exceed the teacher's weekly capacity of ${teacherCapacity}`, lock, { locked: teacherLocked, capacity: teacherCapacity, teacherId: assignment.teacherId });
     }
   }
 

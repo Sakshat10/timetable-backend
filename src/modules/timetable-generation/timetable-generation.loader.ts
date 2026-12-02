@@ -54,12 +54,12 @@ export async function readGenerationSnapshot(tx: Client, schoolId: string, acade
       sectionId: true,
       subjectRequirementId: true,
       teacherId: true,
-      teacher: { select: { id: true, schoolId: true, name: true, isActive: true } },
+      teacher: { select: { id: true, schoolId: true, name: true, isActive: true, maxWeeklyPeriods: true } },
     },
   });
   const usedByYear = { subjectRequirements: { some: { grade: inYear } } };
   const subjects = await tx.subject.findMany({ where: usedByYear, select: { id: true, name: true, code: true, schoolId: true } });
-  const schoolTeachers = await tx.teacher.findMany({ where: { schoolId }, select: { id: true, schoolId: true, name: true, isActive: true } });
+  const schoolTeachers = await tx.teacher.findMany({ where: { schoolId }, select: { id: true, schoolId: true, name: true, isActive: true, maxWeeklyPeriods: true } });
   const teacherSubjects = await tx.teacherSubject.findMany({
     where: { teacher: { schoolId }, subject: usedByYear },
     select: { teacherId: true, subjectId: true, gradeScope: true, grades: { where: { grade: inYear }, select: { gradeId: true } }, streams: { where: { stream: { grade: inYear } }, select: { streamId: true } } },

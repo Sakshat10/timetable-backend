@@ -91,7 +91,7 @@ async function main(): Promise<void> {
   {
     const call = async (limiter: ReturnType<typeof createRateLimiter>, ip: string): Promise<number> => {
       let status = 200;
-      const reply = { status(code: number) { status = code; return this; }, send() { return this; } };
+      const reply = { header() { return this; }, status(code: number) { status = code; return this; }, send() { return this; } };
       await limiter({ ip } as never, reply as never);
       return status;
     };
@@ -148,7 +148,7 @@ async function main(): Promise<void> {
 
     // request.ip: what the application believes the client's address is
     const ipOf = async (app: FastifyInstance, remoteAddress: string, headers: Record<string, string> = {}): Promise<string> => (await app.inject({ method: 'GET', url: '/__ip', remoteAddress, headers })).body;
-    const withIpRoute = async (extra: Record<string, string>): Promise<FastifyInstance> => { const app = await buildApp({ env: { ...prodBase, ...extra } }); app.get('/__ip', async (request) => request.ip); return app; };
+    const withIpRoute = async (extra: Record<string, string>): Promise<FastifyInstance> => { const app = await buildApp({ env: { ...prodBase, ...extra } }); app.get('/__ip', { config: { public: true } }, async (request) => request.ip); return app; };
 
     const none = await withIpRoute({});
     check('DEFAULT (TRUST_PROXY unset): request.ip is the socket address; a spoofed X-Forwarded-For is IGNORED', (await ipOf(none, '203.0.113.9', { 'x-forwarded-for': '1.2.3.4' })) === '203.0.113.9' && (await ipOf(none, '203.0.113.9', { 'x-forwarded-for': '1.2.3.4, 5.6.7.8', forwarded: 'for=9.9.9.9' })) === '203.0.113.9');
@@ -177,7 +177,7 @@ async function main(): Promise<void> {
     const tag = Date.now().toString(36);
     const limitedRoute = async (extra: Record<string, string>, name: string): Promise<FastifyInstance> => {
       const app = await buildApp({ env: { ...prodBase, ...extra } });
-      app.post('/__limited', { preHandler: createRateLimiter(name, 2, 60_000) }, async () => ({ ok: true }));
+      app.post('/__limited', { config: { public: true }, preHandler: createRateLimiter(name, 2, 60_000) }, async () => ({ ok: true }));
       return app;
     };
     const hit = async (app: FastifyInstance, remoteAddress: string, headers: Record<string, string> = {}): Promise<number> => (await app.inject({ method: 'POST', url: '/__limited', remoteAddress, headers })).statusCode;

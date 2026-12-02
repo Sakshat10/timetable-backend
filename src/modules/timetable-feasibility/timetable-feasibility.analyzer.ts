@@ -18,6 +18,7 @@
 //   failed. It does not prove a timetable exists. See NOT_CHECKED.
 // ---------------------------------------------------------------------------
 import { maxFlowBipartite } from './timetable-feasibility.maxflow.js';
+import { EligibilityIndex } from '../../utils/teacher-eligibility.js';
 import { allocateTeachers } from './teacher-allocator.js';
 import { requirementAppliesToSection } from './requirement-applicability.js';
 import {
@@ -61,7 +62,7 @@ export interface SchedulingInput {
   /** The school's teachers plus any teacher referenced by an assignment. */
   teachers: Array<{ id: string; schoolId: string; name: string; isActive: boolean }>;
   /** Teacher <-> subject links with the grades (of this academic year) the link is eligible for. */
-  teacherSubjects: Array<{ teacherId: string; subjectId: string; gradeIds: string[]; /** gradeScope ALL_GRADES: eligible for every grade regardless of gradeIds. Absent means SELECTED_GRADES. */ allGrades?: boolean }>;
+  teacherSubjects: Array<{ teacherId: string; subjectId: string; gradeIds: string[]; /** Streams (of this year) the link is eligible for, ONE stream each; a grade in gradeIds covers all its streams. Absent: none. */ streamIds?: string[]; /** gradeScope ALL_GRADES: eligible for every grade regardless of gradeIds. Absent means SELECTED_GRADES. */ allGrades?: boolean }>;
 }
 
 type Section = SchedulingInput['sections'][number];
@@ -93,19 +94,17 @@ export function analyzeFeasibility(raw: SchedulingInput): FeasibilityReportCore 
   const sectionById = new Map(input.sections.map((s) => [s.id, s]));
   const requirementById = new Map(input.requirements.map((r) => [r.id, r]));
   const teacherById = new Map(input.teachers.map((t) => [t.id, t]));
-  const teacherGrades = new Map<string, Set<string>>();
-  const allGradesLinks = new Set<string>();
-  for (const link of input.teacherSubjects) {
-    const key = `${link.teacherId}|${link.subjectId}`;
-    const set = teacherGrades.get(key) ?? new Set<string>();
-    link.gradeIds.forEach((g) => set.add(g));
-    teacherGrades.set(key, set);
-    if (link.allGrades === true) allGradesLinks.add(key);
-  }
-  // A teacher may teach subject+grade with an explicit eligibility row, or when the link was explicitly set to ALL_GRADES.
-  const canTeach = (teacherId: string, subjectId: string, gradeId: string): boolean => {
-    const key = `${teacherId}|${subjectId}`;
-    return allGradesLinks.has(key) || (teacherGrades.get(key)?.has(gradeId) ?? false);
+  // The ONE eligibility rule (src/utils/teacher-eligibility.ts): ALL_GRADES, a whole-grade row, or (streamed sections) a row for the section's own stream.
+  const eligibility = new EligibilityIndex(input.teacherSubjects);
+  const canTeach = (teacherId: string, subjectId: string, gradeId: string, streamId: string | null): boolean => eligibility.covers(teacherId, subjectId, gradeId, streamId);
+  // Grades where stream-level eligibility is in use: their unassigned demand is checked per STREAM (a Commerce teacher cannot cover Science). Everywhere else
+  // (no stream rows) the groups stay per grade and subject, exactly as before.
+  const splitGrades = new Set<string>();
+  for (const link of input.teacherSubjects) for (const sid of link.streamIds ?? []) { const st = streamById.get(sid); if (st) splitGrades.add(st.gradeId); }
+  const groupStreamOf = (gradeId: string, streamId: string | null): string | null => (streamId !== null && splitGrades.has(gradeId) ? streamId : null);
+  const groupKeyOf = (gradeId: string, streamId: string | null, subjectId: string): string => {
+    const st = groupStreamOf(gradeId, streamId);
+    return st === null ? `${gradeId}|${subjectId}` : `${gradeId}|${st}|${subjectId}`;
   };
 
   const gradeName = (id: string): string => gradeById.get(id)?.name ?? id;
@@ -358,13 +357,17 @@ export function analyzeFeasibility(raw: SchedulingInput): FeasibilityReportCore 
   for (const u of assignedUnits) {
     const t = teacherById.get(u.assignment!.teacherId);
     if (!t || t.schoolId !== input.schoolId || !t.isActive) continue;
-    const grades = teacherGrades.get(`${t.id}|${u.requirement.subjectId}`);
-    const reason = !grades ? 'NO_TEACHER_SUBJECT' : !canTeach(t.id, u.requirement.subjectId, u.section.gradeId) ? 'NOT_ELIGIBLE_FOR_GRADE' : null;
+    // NOT_ELIGIBLE_FOR_STREAM only when the teacher is eligible for OTHER streams of this grade (otherwise the legacy reason and wording are unchanged)
+    const streamsOfGrade = input.streams.filter((st) => st.gradeId === u.section.gradeId).map((st) => st.id);
+    const reason = !eligibility.hasLink(t.id, u.requirement.subjectId) ? 'NO_TEACHER_SUBJECT'
+      : canTeach(t.id, u.requirement.subjectId, u.section.gradeId, u.section.streamId ?? null) ? null
+      : u.section.streamId != null && eligibility.hasStreamRowIn(t.id, u.requirement.subjectId, streamsOfGrade) ? 'NOT_ELIGIBLE_FOR_STREAM' : 'NOT_ELIGIBLE_FOR_GRADE';
     if (reason) {
+      const stream = reason === 'NOT_ELIGIBLE_FOR_STREAM';
       addError('ASSIGNED_TEACHER_NOT_ELIGIBLE', { type: 'ASSIGNMENT', id: u.assignment!.id, label: `${sectionLabel(u.section)} → ${t.name}` },
-        `${t.name} is assigned to ${subjectName(u.requirement.subjectId)} in ${sectionLabel(u.section)} but is ${reason === 'NO_TEACHER_SUBJECT' ? 'not linked to that subject' : 'not eligible for that grade'}.`,
-        'Make the teacher eligible for the subject and grade, or assign a different teacher.',
-        { assignmentId: u.assignment!.id, reason, teacherId: t.id, subjectId: u.requirement.subjectId, gradeId: u.section.gradeId });
+        `${t.name} is assigned to ${subjectName(u.requirement.subjectId)} in ${sectionLabel(u.section)} but is ${reason === 'NO_TEACHER_SUBJECT' ? 'not linked to that subject' : stream ? 'not eligible for that stream' : 'not eligible for that grade'}.`,
+        stream ? 'Make the teacher eligible for the subject in this stream (or for the whole grade), or assign a different teacher.' : 'Make the teacher eligible for the subject and grade, or assign a different teacher.',
+        { assignmentId: u.assignment!.id, reason, teacherId: t.id, subjectId: u.requirement.subjectId, gradeId: u.section.gradeId, ...(stream ? { streamId: u.section.streamId } : {}) });
     }
   }
 
@@ -420,32 +423,33 @@ export function analyzeFeasibility(raw: SchedulingInput): FeasibilityReportCore 
   // -------------------------------------------------------------------------
   // 6. Eligible-teacher capacity for UNASSIGNED demand
   // -------------------------------------------------------------------------
-  interface Group { key: string; gradeId: string; subjectId: string; demand: number; sections: Set<string>; eligible: string[] }
+  interface Group { key: string; gradeId: string; /** set only in a grade where stream-level eligibility is in use */ streamId: string | null; subjectId: string; demand: number; sections: Set<string>; eligible: string[] }
   const groups = new Map<string, Group>();
   for (const u of units) {
     if (u.assignment !== null) continue;
-    const key = `${u.requirement.gradeId}|${u.requirement.subjectId}`;
-    const group = groups.get(key) ?? { key, gradeId: u.requirement.gradeId, subjectId: u.requirement.subjectId, demand: 0, sections: new Set<string>(), eligible: [] };
+    const key = groupKeyOf(u.requirement.gradeId, u.requirement.streamId ?? null, u.requirement.subjectId);
+    const group = groups.get(key) ?? { key, gradeId: u.requirement.gradeId, streamId: groupStreamOf(u.requirement.gradeId, u.requirement.streamId ?? null), subjectId: u.requirement.subjectId, demand: 0, sections: new Set<string>(), eligible: [] };
     group.demand += u.requirement.periodsPerWeek;
     group.sections.add(u.section.id);
     groups.set(key, group);
   }
   const remaining = (teacherId: string): number => Math.max(0, teacherCapacity - (loadByTeacher.get(teacherId) ?? 0));
   const activeSchoolTeachers = input.teachers.filter((t) => t.schoolId === input.schoolId && t.isActive);
-  const eligibleFor = (gradeId: string, subjectId: string): string[] =>
-    activeSchoolTeachers.filter((t) => canTeach(t.id, subjectId, gradeId)).map((t) => t.id);
+  const eligibleFor = (gradeId: string, streamId: string | null, subjectId: string): string[] =>
+    activeSchoolTeachers.filter((t) => canTeach(t.id, subjectId, gradeId, streamId)).map((t) => t.id);
+  const streamSuffix = (streamId: string | null): string => { const st = streamId === null ? undefined : streamById.get(streamId); return st ? ` (${st.name})` : ''; };
 
   const orderedGroups = [...groups.values()].sort((a, b) =>
     (gradeOrder.get(a.gradeId) ?? 0) - (gradeOrder.get(b.gradeId) ?? 0) || compare(subjectName(a.subjectId), subjectName(b.subjectId)) || compare(a.key, b.key));
   const flowCandidates: Group[] = [];
   for (const group of orderedGroups) {
-    group.eligible = eligibleFor(group.gradeId, group.subjectId);
-    const entity: FeasibilityEntity = { type: 'SUBJECT_GROUP', id: group.key, label: `${gradeName(group.gradeId)} · ${subjectName(group.subjectId)}` };
+    group.eligible = eligibleFor(group.gradeId, group.streamId, group.subjectId);
+    const entity: FeasibilityEntity = { type: 'SUBJECT_GROUP', id: group.key, label: `${gradeName(group.gradeId)} · ${subjectName(group.subjectId)}${streamSuffix(group.streamId)}` };
     if (group.eligible.length === 0) {
       addError('NO_ELIGIBLE_TEACHER', entity,
-        `${entity.label} has ${group.demand} unassigned period(s) in ${group.sections.size} section(s) but no active teacher is eligible for this subject and grade.`,
-        'Make at least one active teacher eligible for this subject and grade (teacher subject + grade eligibility).',
-        { unassignedPeriods: group.demand, sections: group.sections.size });
+        `${entity.label} has ${group.demand} unassigned period(s) in ${group.sections.size} section(s) but no active teacher is eligible for this subject and ${group.streamId === null ? 'grade' : 'stream'}.`,
+        group.streamId === null ? 'Make at least one active teacher eligible for this subject and grade (teacher subject + grade eligibility).' : 'Make at least one active teacher eligible for this subject in this stream (stream eligibility), or for the whole grade.',
+        { unassignedPeriods: group.demand, sections: group.sections.size, ...(group.streamId !== null ? { streamId: group.streamId } : {}) });
       continue;
     }
     const available = group.eligible.reduce((sum, id) => sum + remaining(id), 0);
@@ -478,13 +482,13 @@ export function analyzeFeasibility(raw: SchedulingInput): FeasibilityReportCore 
       const badTeachers = result.bottleneckTeachers.map((i) => teacherIds[i]!);
       const demand = badGroups.reduce((s, g) => s + g.demand, 0);
       const capacity = badTeachers.reduce((s, id) => s + remaining(id), 0);
-      const labels = badGroups.map((g) => `${gradeName(g.gradeId)} · ${subjectName(g.subjectId)}`);
+      const labels = badGroups.map((g) => `${gradeName(g.gradeId)} · ${subjectName(g.subjectId)}${streamSuffix(g.streamId)}`);
       addError('ELIGIBLE_TEACHER_CAPACITY_INSUFFICIENT', { type: 'SUBJECT_GROUPS', id: null, label: labels.join(', ') },
         `${badGroups.length} subject group(s) compete for the same teachers: together they need ${demand} period(s) but their eligible teachers only have ${capacity} left (${demand - capacity} short).`,
         'Make more teachers eligible for these subject/grade combinations, or reduce their demand.',
         {
           kind: 'POOLED', unassignedPeriods: demand, remainingCapacity: capacity, shortfall: demand - capacity,
-          groups: badGroups.map((g) => ({ gradeId: g.gradeId, grade: gradeName(g.gradeId), subjectId: g.subjectId, subject: subjectName(g.subjectId), unassignedPeriods: g.demand })),
+          groups: badGroups.map((g) => ({ gradeId: g.gradeId, grade: gradeName(g.gradeId), ...(g.streamId !== null ? { streamId: g.streamId } : {}), subjectId: g.subjectId, subject: subjectName(g.subjectId), unassignedPeriods: g.demand })),
           teachers: badTeachers.map((id) => ({ teacherId: id, name: teacherLabel(id), currentLoad: loadByTeacher.get(id) ?? 0, remainingCapacity: remaining(id) })),
           note: 'Computed with a max-flow relaxation that treats demand as divisible: it proves impossibility but its absence does not prove feasibility.',
         });
@@ -497,8 +501,8 @@ export function analyzeFeasibility(raw: SchedulingInput): FeasibilityReportCore 
   if (flowCandidates.length > 0 && !pooledFailed) {
     const inFlow = new Set(flowCandidates.map((g) => g.key));
     const allocUnits = units
-      .filter((u) => u.assignment === null && inFlow.has(`${u.requirement.gradeId}|${u.requirement.subjectId}`) && u.requirement.periodsPerWeek <= teacherCapacity)
-      .map((u) => ({ key: `${u.section.id}|${u.requirement.id}`, periods: u.requirement.periodsPerWeek, candidates: eligibleFor(u.requirement.gradeId, u.requirement.subjectId), unit: u }));
+      .filter((u) => u.assignment === null && inFlow.has(groupKeyOf(u.requirement.gradeId, u.requirement.streamId ?? null, u.requirement.subjectId)) && u.requirement.periodsPerWeek <= teacherCapacity)
+      .map((u) => ({ key: `${u.section.id}|${u.requirement.id}`, periods: u.requirement.periodsPerWeek, candidates: eligibleFor(u.requirement.gradeId, u.requirement.streamId ?? null, u.requirement.subjectId), unit: u }));
     const allocation = allocateTeachers({ units: allocUnits, teacherCapacity, fixedLoad: loadByTeacher });
     const failedByRequirement = new Map<string, Unit[]>();
     for (const key of allocation.unplaceable) {
@@ -540,10 +544,10 @@ export function analyzeFeasibility(raw: SchedulingInput): FeasibilityReportCore 
     })
     .sort((a, b) => compare(a.name, b.name) || compare(a.id, b.id));
 
-  const groupAll = new Map<string, { gradeId: string; subjectId: string; sections: Set<string>; demand: number; assigned: number }>();
+  const groupAll = new Map<string, { gradeId: string; streamId: string | null; subjectId: string; sections: Set<string>; demand: number; assigned: number }>();
   for (const u of units) {
-    const key = `${u.requirement.gradeId}|${u.requirement.subjectId}`;
-    const g = groupAll.get(key) ?? { gradeId: u.requirement.gradeId, subjectId: u.requirement.subjectId, sections: new Set<string>(), demand: 0, assigned: 0 };
+    const key = groupKeyOf(u.requirement.gradeId, u.requirement.streamId ?? null, u.requirement.subjectId);
+    const g = groupAll.get(key) ?? { gradeId: u.requirement.gradeId, streamId: groupStreamOf(u.requirement.gradeId, u.requirement.streamId ?? null), subjectId: u.requirement.subjectId, sections: new Set<string>(), demand: 0, assigned: 0 };
     g.sections.add(u.section.id);
     g.demand += u.requirement.periodsPerWeek;
     if (u.assignment !== null) g.assigned += u.requirement.periodsPerWeek;
@@ -551,14 +555,14 @@ export function analyzeFeasibility(raw: SchedulingInput): FeasibilityReportCore 
   }
   const groupRows: SubjectGroupBreakdownRow[] = [...groupAll.entries()]
     .map(([, g]): SubjectGroupBreakdownRow => {
-      const eligible = eligibleFor(g.gradeId, g.subjectId);
+      const eligible = eligibleFor(g.gradeId, g.streamId, g.subjectId);
       return {
-        gradeId: g.gradeId, gradeName: gradeName(g.gradeId), subjectId: g.subjectId, subjectName: subjectName(g.subjectId),
+        gradeId: g.gradeId, gradeName: gradeName(g.gradeId), ...(g.streamId !== null ? { streamId: g.streamId, streamName: streamById.get(g.streamId)?.name ?? g.streamId } : {}), subjectId: g.subjectId, subjectName: subjectName(g.subjectId),
         sectionCount: g.sections.size, demandPeriods: g.demand, assignedPeriods: g.assigned, unassignedPeriods: g.demand - g.assigned,
         eligibleTeacherCount: eligible.length, eligibleRemainingCapacity: eligible.reduce((s, id) => s + remaining(id), 0),
       };
     })
-    .sort((a, b) => (gradeOrder.get(a.gradeId) ?? 0) - (gradeOrder.get(b.gradeId) ?? 0) || compare(a.subjectName, b.subjectName) || compare(a.subjectId, b.subjectId));
+    .sort((a, b) => (gradeOrder.get(a.gradeId) ?? 0) - (gradeOrder.get(b.gradeId) ?? 0) || compare(a.subjectName, b.subjectName) || compare(a.subjectId, b.subjectId) || compare(a.streamName ?? '', b.streamName ?? ''));
 
   // -------------------------------------------------------------------------
   // 8. Result (deterministic ordering)

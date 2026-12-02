@@ -15,6 +15,7 @@ import {
   assertQueueIsEmpty, captureLogger, createWorld, destroyWorld, EXISTING_TABLES, fastConfig, fingerprint, newTableCounts, prisma, rawPrisma, ScriptedSolver, seedYear,
   solution, waitFor, waitTerminal, type SeededYear, type World,
 } from './test-fixtures/timetable-generation/runner-test-kit.js';
+import { resetOperationLimits } from './test-fixtures/timetable-generation/runner-test-kit.js';
 
 let pass = 0;
 let fail = 0;
@@ -32,7 +33,7 @@ async function main(): Promise<void> {
   await assertQueueIsEmpty();
   const before = await fingerprint();
   const newBefore = await newTableCounts();
-  const app = await buildApp();
+  const app = await buildApp({ env: { ...process.env, ENABLE_API_DOCS: 'true' } }); // the test reads /docs/json: docs are off by default in production (B-7)
   await app.ready();
   const worldA = await createWorld('M11VA');
   await new Promise((r) => setTimeout(r, 5));
@@ -42,6 +43,7 @@ async function main(): Promise<void> {
 
   interface Reply { status: number; body: Record<string, any>; headers: Record<string, any>; text: string }
   const call = async (method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, cookie: string | null, payload?: unknown): Promise<Reply> => {
+    if (method !== 'GET') await resetOperationLimits();
     const res = await app.inject({ method, url, ...(cookie ? { headers: { cookie: `session_token=${cookie}` } } : {}), ...(payload !== undefined ? { payload: payload as object } : {}) });
     let body: Record<string, any> = {};
     try { body = JSON.parse(res.body); } catch { /* not JSON */ }

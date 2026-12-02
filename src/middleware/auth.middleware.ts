@@ -9,7 +9,10 @@ import { type ApiErrorResponse } from '../types/api.js';
 export async function authMiddleware(
   request: FastifyRequest,
   reply: FastifyReply
-): Promise<void> {
+): Promise<FastifyReply | void> {
+  // Already authenticated earlier in this request (the global preValidation guard in app.ts): do not look the session up twice
+  if (request.admin) return;
+
   // Get session token from cookie
   const sessionToken = request.cookies[adminService.getSessionCookieName()];
 
@@ -19,7 +22,15 @@ export async function authMiddleware(
       message: 'Authentication required',
     };
     reply.status(401).send(response);
-    return;
+    return reply; // an async hook that answers must return the reply, or Fastify goes on to run the handler
+  }
+
+  // A session token is always 64 lowercase hex characters (crypto.randomBytes(32)). Anything else cannot be a session: answer without touching the database,
+  // so garbage cookies (probing, oversized values) cost no query.
+  if (!/^[0-9a-f]{64}$/.test(sessionToken)) {
+    const response: ApiErrorResponse = { success: false, message: 'Invalid or expired session' };
+    reply.status(401).send(response);
+    return reply; // an async hook that answers must return the reply, or Fastify goes on to run the handler
   }
 
   // Validate session
@@ -31,7 +42,7 @@ export async function authMiddleware(
       message: 'Invalid or expired session',
     };
     reply.status(401).send(response);
-    return;
+    return reply; // an async hook that answers must return the reply, or Fastify goes on to run the handler
   }
 
   // Attach admin to request

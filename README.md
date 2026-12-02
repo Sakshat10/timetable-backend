@@ -11,7 +11,7 @@ The frontend lives in a separate repository. This repository contains the API, t
 - **Multi-school, session based**: every authenticated endpoint derives the school from the admin's session cookie; the
   client never supplies it. A record that belongs to another school is refused (403); an unknown one is 404.
 - **School setup**: schools, admins (one-time setup token for the first admin), academic years, grades, streams, sections,
-  subjects, teachers, teacher-subject and teacher-subject-grade eligibility, subject requirements, section-subject-teacher
+  subjects, teachers, teacher-subject, teacher-subject-grade (whole-grade) and teacher-subject-stream (single-stream) eligibility, subject requirements, section-subject-teacher
   assignments, curriculum, and bulk creation endpoints.
 - **Schedule configuration**: working days, periods per day and one break position per day (no clock times).
 - **Feasibility analysis**: a read-only readiness report for an academic year (configuration, requirements, teacher
@@ -23,7 +23,7 @@ The frontend lives in a separate repository. This repository contains the API, t
   published versions are immutable history; a draft whose configuration changed since generation is reported as stale.
 - **Substitutions**: teacher absences, cover requests, automatic and manual substitute assignment with a school-level policy
   for four consecutive periods, and a history of events.
-- **API documentation**: Swagger UI at `/docs` and the OpenAPI document at `/docs/json`.
+- **API documentation**: Swagger UI at `/docs` and the OpenAPI document at `/docs/json`, served only in development and test. Elsewhere they are off unless `ENABLE_API_DOCS=true`.
 
 ## Tech stack
 
@@ -61,6 +61,40 @@ cp .env.example .env     # then edit .env
 | `FRONTEND_URL` | Allowed CORS origin (default `http://localhost:3000`) |
 | `TRUST_PROXY` | Set when the API runs behind a reverse proxy, so rate limits use the real client address |
 | `SETUP_TOKEN_TTL_HOURS` | Lifetime of a school's first-admin setup token (default 24) |
+| `RATE_LIMIT_SCHOOL_REQUESTS_PER_MINUTE` | Authenticated requests per school per minute, per process (default 600) |
+| `RATE_LIMIT_MAX_ENTRIES`, `RATE_LIMIT_CLEANUP_INTERVAL_SECONDS` | Bounds of the in-memory rate-limit counters |
+
+### Rate limits
+
+Counters that must hold across API instances live in PostgreSQL (`rate_limit_counters`) and fail closed (503) if the database cannot answer.
+All answers are `429` with `Retry-After`. Identities are keyed hashes; no address, email or id is stored raw.
+
+| Endpoint(s) | Limit |
+|---|---|
+| `POST /api/admin/login` | 20 **failed** attempts per client address per 15 min (a correct password still signs in; a wrong one then gets 429, and every attempt still costs a password verification), plus a progressive delay (1, 2, 4, 8 s at most) per account after the 3rd wrong password. Never a permanent lock. |
+| `POST /api/admin/register` | 3 per client address per hour |
+| `POST /api/schools` | 3 per client address per 24 hours |
+| `POST /api/timetable-generations` | 6 per school and 3 per admin per 10 min (failed requests are refunded) |
+| `GET /api/timetable-feasibility` | 30 per school per 5 min |
+| both auto-assign endpoints | 20 per school per 5 min (a range is at most 366 days) |
+| `POST /api/timetable-versions/:id/clone` | 10 per school per 10 min |
+| bulk creates and curriculum writes | 30 per school per 5 min |
+| `GET /api/timetable-versions?includeStaleness=true` | 60 per school per 5 min (the plain list is not limited); at most the 50 newest versions are assessed per request, older ones report `NOT_ASSESSED` |
+| all authenticated requests | 600 per school per minute, per process (in memory) |
+
+Behind a proxy set `TRUST_PROXY`, otherwise all users share the proxy's address. A fixed window can admit up to twice a limit across a window boundary.
+
+### List bounds
+
+Every school-scoped list returns at most 5 000 rows. A response that reaches that ceiling carries `X-Result-Truncated: true`. `GET /api/subjects`, `/api/teachers`,
+`/api/section-subject-teachers` and `/api/subject-requirements` also take `limit` (1-5000) and `offset` to read the rest in a stable order. The curriculum overview of an
+academic year with more than 5 000 grades, streams, sections or requirements is refused with 413. `GET /api/substitutions` already pages with `limit` (max 500) and `offset`.
+
+### Substitution reconciliation
+
+Reading or changing cover requests first reconciles them with the published timetable. The shared reads happen once per school (not once per absence), new requests are
+inserted in batches inside bounded transactions (3 000 rows each), simultaneous requests of one school share at most two reconciliations, and a reconciliation with nothing
+to do writes nothing. Across several API instances the per-school advisory lock still serialises them.
 
 Timetable generation has further optional settings (`SOLVER_*`, `GENERATION_*`); see [DEVELOPMENT.md](DEVELOPMENT.md).
 Never commit `.env`; it is git-ignored.
@@ -93,7 +127,7 @@ npm start          # run the compiled build
 npm run typecheck  # type-check without emitting
 ```
 
-Health check: `GET /health`. Swagger UI: `http://localhost:4000/docs`.
+Health check: `GET /health`. Swagger UI: `http://localhost:4000/docs` (development and test only; set `ENABLE_API_DOCS=true` to serve it elsewhere).
 
 To issue a new setup token for a school whose token expired or that has no admin yet:
 `npm run setup-token -- --school-id <uuid> --confirm-code <school code> [--ttl-hours <1-168>]`

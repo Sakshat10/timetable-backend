@@ -137,15 +137,15 @@ export async function workloadFacts(db: Db, schoolId: string, versionId: string,
   return out;
 }
 
-/** Teachers with a teacher-subject link for the subject that covers the grade (ALL_GRADES, or an explicit grade row). */
-export async function gradeEligibleTeachers(db: Db, subjectId: string, gradeId: string, teacherIds: string[]): Promise<Set<string>> {
+/** Teachers with a teacher-subject link for the subject that covers the section: ALL_GRADES, a whole-grade row, or (streamed section) a row for its stream. */
+export async function gradeEligibleTeachers(db: Db, subjectId: string, gradeId: string, teacherIds: string[], streamId: string | null = null): Promise<Set<string>> {
   if (teacherIds.length === 0) return new Set();
-  const links = await db.teacherSubject.findMany({ where: { subjectId, teacherId: { in: teacherIds } }, select: { teacherId: true, gradeScope: true, grades: { where: { gradeId }, select: { gradeId: true } } } });
-  return new Set(links.filter((l) => l.gradeScope === 'ALL_GRADES' || l.grades.length > 0).map((l) => l.teacherId));
+  const links = await db.teacherSubject.findMany({ where: { subjectId, teacherId: { in: teacherIds } }, select: { teacherId: true, gradeScope: true, grades: { where: { gradeId }, select: { gradeId: true } }, ...(streamId !== null ? { streams: { where: { streamId }, select: { streamId: true } } } : {}) } });
+  return new Set(links.filter((l) => l.gradeScope === 'ALL_GRADES' || l.grades.length > 0 || ((l as { streams?: unknown[] }).streams?.length ?? 0) > 0).map((l) => l.teacherId));
 }
 
 /** gradeEligible + weeklyLoad + recentCovers for teachers who are otherwise valid for one cover request. */
-export async function rankingFacts(db: Db, cover: { id: string; schoolId: string; date: Date; subjectId: string; timetableVersionId: string; section: { gradeId: string } }, teacherIds: string[]): Promise<Map<string, RankingFacts>> {
-  const [eligible, load] = await Promise.all([gradeEligibleTeachers(db, cover.subjectId, cover.section.gradeId, teacherIds), workloadFacts(db, cover.schoolId, cover.timetableVersionId, dateToString(cover.date), teacherIds, cover.id)]);
+export async function rankingFacts(db: Db, cover: { id: string; schoolId: string; date: Date; subjectId: string; timetableVersionId: string; section: { gradeId: string; streamId?: string | null } }, teacherIds: string[]): Promise<Map<string, RankingFacts>> {
+  const [eligible, load] = await Promise.all([gradeEligibleTeachers(db, cover.subjectId, cover.section.gradeId, teacherIds, cover.section.streamId ?? null), workloadFacts(db, cover.schoolId, cover.timetableVersionId, dateToString(cover.date), teacherIds, cover.id)]);
   return new Map(teacherIds.map((id) => [id, { gradeEligible: eligible.has(id), weeklyLoad: load.get(id)?.weeklyLoad ?? 0, recentCovers: load.get(id)?.recentCovers ?? 0 }]));
 }

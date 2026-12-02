@@ -18,6 +18,23 @@ const PLACEHOLDER_SECRET = /change[-_ ]?(this|me)|replace[-_ ]?me|your[-_ ]?(sec
 /** Used only outside production, when COOKIE_SECRET is not set. Public in the source on purpose: it protects nothing. */
 const DEVELOPMENT_ONLY_SECRET = 'development-only-cookie-secret-not-for-production-use';
 
+/**
+ * The attributes of the session cookie, shared by login (sets it) and logout (clears it) so they can never drift apart.
+ * Outside development and test (including an unset NODE_ENV: fail closed) the cookie is Secure and SameSite=Strict, so production and
+ * staging must be served over HTTPS. There is deliberately no environment variable to switch Secure off.
+ */
+export interface SessionCookieAttributes {
+  httpOnly: true;
+  secure: boolean;
+  sameSite: 'strict' | 'lax';
+  path: '/';
+}
+
+export function sessionCookieAttributes(nodeEnv: string | undefined): SessionCookieAttributes {
+  const relaxed = isRelaxedEnvironment(nodeEnv);
+  return { httpOnly: true, secure: !relaxed, sameSite: relaxed ? 'lax' : 'strict', path: '/' };
+}
+
 export interface CookieSecret {
   secret: string;
   /** A development-only notice for the caller to log. Never contains the secret. */
@@ -107,4 +124,29 @@ export function resolveSetupTokenTtlHours(env: Record<string, string | undefined
   const hours = Number(raw);
   if (!Number.isSafeInteger(hours) || hours < 1 || hours > MAX_SETUP_TOKEN_TTL_HOURS) throw new Error(`SETUP_TOKEN_TTL_HOURS must be between 1 and ${MAX_SETUP_TOKEN_TTL_HOURS}`);
   return hours;
+}
+
+// ---------------------------------------------------------------------------
+// FRONTEND_URL: the ONE browser origin allowed to call the API with credentials (CORS). It must be a plain origin (scheme + host [+ port], no path, no
+// wildcard): "*" with credentials would let any website act as the signed-in user. Unset outside development/test is allowed (a same-origin deployment needs
+// no CORS) but warned about, because the default is a local development address.
+// ---------------------------------------------------------------------------
+export const DEFAULT_FRONTEND_ORIGIN = 'http://localhost:3000';
+
+export function resolveCorsOrigin(source: Record<string, string | undefined>): { origin: string; warning?: string } {
+  const raw = source.FRONTEND_URL?.trim() ?? '';
+  if (raw === '') {
+    return isRelaxedEnvironment(source.NODE_ENV)
+      ? { origin: DEFAULT_FRONTEND_ORIGIN }
+      : { origin: DEFAULT_FRONTEND_ORIGIN, warning: `FRONTEND_URL is not set: CORS allows only ${DEFAULT_FRONTEND_ORIGIN}. Set it to the exact origin of the frontend.` };
+  }
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw new Error('FRONTEND_URL must be an origin such as https://app.example.com');
+  }
+  if (!['http:', 'https:'].includes(url.protocol) || url.hostname === '' || raw.includes('*')) throw new Error('FRONTEND_URL must be one http(s) origin without wildcards');
+  if (url.pathname !== '/' || url.search !== '' || url.hash !== '' || url.username !== '' || url.password !== '') throw new Error('FRONTEND_URL must be an origin only (no path, query or credentials)');
+  return { origin: url.origin };
 }

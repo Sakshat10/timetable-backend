@@ -12,7 +12,8 @@ export const createGradeSchema = z.object({
   displayOrder: z
     .number()
     .int('Display order must be an integer')
-    .positive('Display order must be a positive number'),
+    .positive('Display order must be a positive number')
+    .max(2_147_483_647, 'Display order is too large'),
 });
 
 // Update Grade schema
@@ -29,6 +30,7 @@ export const updateGradeSchema = z
       .number()
       .int('Display order must be an integer')
       .positive('Display order must be a positive number')
+      .max(2_147_483_647, 'Display order is too large')
       .optional(),
   })
   .refine((data) => data.name !== undefined || data.displayOrder !== undefined, {

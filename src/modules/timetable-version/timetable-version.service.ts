@@ -1,6 +1,7 @@
 import { type PrismaClient } from '@prisma/client';
 import prisma from '../../config/database.js';
 import { AppError } from '../../utils/errors.js';
+import { MAX_LIST_ROWS } from '../../utils/list-bounds.js';
 import { isYearEditable } from './timetable-version.edit-core.js';
 import { busyError, isLockTimeout, VersionRuleError } from './timetable-version.errors.js';
 import { DAYS_OF_WEEK, type DeleteVersionBody, toVersionDetail, toVersionSummary, type EntryView, type VersionDetailView, type VersionSummaryView } from './timetable-version.schema.js';
@@ -11,6 +12,9 @@ import { TimetableVersionStalenessService } from './timetable-version.staleness-
 export type VersionListItem = VersionSummaryView & { isStale?: boolean | null; staleReason?: StalenessInfo['reason'] };
 
 const dayIndex = new Map<string, number>(DAYS_OF_WEEK.map((d, i) => [d, i]));
+
+/** includeStaleness assesses at most this many versions (the newest) per request. */
+export const MAX_STALENESS_VERSIONS = 50;
 
 /** Read and delete generated timetable versions. Every method takes the school from the session, never from the client. */
 export class TimetableVersionService {
@@ -33,6 +37,7 @@ export class TimetableVersionService {
     const versions = await this.db.timetableVersion.findMany({
       where: { schoolId, academicYearId, ...(options.statuses && options.statuses.length > 0 ? { status: { in: [...options.statuses] as Array<'DRAFT' | 'PUBLISHED' | 'ARCHIVED'> } } : {}) },
       orderBy: { versionNumber: 'desc' },
+      take: MAX_LIST_ROWS,
       omit: { inputSnapshot: true, solverDiagnostics: true },
     });
     // one aggregate for all versions: total, locked and manually edited lessons
@@ -43,8 +48,12 @@ export class TimetableVersionService {
     const byVersion = new Map(sums.map((r) => [r.versionId, { total: Number(r.total), locked: Number(r.locked), manual: Number(r.manual) }]));
     const items: VersionListItem[] = versions.map((v) => toVersionSummary(v, byVersion.get(v.id) ?? { total: 0, locked: 0, manual: 0 }));
     if (!options.includeStaleness || items.length === 0) return items;
-    const answers = await this.staleness.assess(schoolId, academicYearId, ids);
+    // Only the newest versions are assessed (each distinct configuration costs one stored snapshot to read and compare); older ones are reported as not assessed
+    const assessed = ids.slice(0, MAX_STALENESS_VERSIONS);
+    const answers = await this.staleness.assess(schoolId, academicYearId, assessed);
+    const assessedSet = new Set(assessed);
     return items.map((item) => {
+      if (!assessedSet.has(item.id)) return { ...item, isStale: null, staleReason: 'NOT_ASSESSED' as const };
       const info = answers.get(item.id);
       return { ...item, isStale: info?.isStale ?? null, staleReason: info?.reason ?? 'ASSESSMENT_FAILED' };
     });

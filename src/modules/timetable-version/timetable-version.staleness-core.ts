@@ -8,7 +8,7 @@ import { type Staleness } from './timetable-version.edit-core.js';
 // ---------------------------------------------------------------------------
 
 /** The reasons GET .../validation reports, plus the two this information can add: the stored snapshot cannot be read, or the assessment itself failed. */
-export type StalenessReason = Staleness['reason'] | 'SNAPSHOT_UNUSABLE' | 'ASSESSMENT_FAILED';
+export type StalenessReason = Staleness['reason'] | 'SNAPSHOT_UNUSABLE' | 'ASSESSMENT_FAILED' | 'NOT_ASSESSED';
 
 export interface StalenessInfo {
   /** true: the live configuration is not the one the timetable was generated from. null: it could not be established (see `reason`). */

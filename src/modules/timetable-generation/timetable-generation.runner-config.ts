@@ -23,6 +23,8 @@ export interface RunnerConfig {
   concurrency: number;
   /** Maximum QUEUED + RUNNING runs across the table; beyond it new requests are refused. */
   queueMax: number;
+  /** The most QUEUED + RUNNING generation runs one school may hold at once (across all its academic years), so one school cannot fill the shared queue. */
+  schoolQueueMax: number;
   /** A run still QUEUED after this long is failed with QUEUE_EXPIRED. */
   queueTtlMinutes: number;
   leaseSeconds: number;
@@ -54,6 +56,7 @@ export interface ResolvedRunnerConfig {
 export const DEFAULT_RUNNER_SETTINGS = Object.freeze({
   workers: 4,
   queueMax: 10,
+  schoolQueueMax: 2,
   queueTtlMinutes: 30,
   leaseSeconds: 90,
   heartbeatSeconds: 20,
@@ -71,6 +74,7 @@ const KEYS = {
   workers: 'SOLVER_WORKERS',
   concurrency: 'SOLVER_MAX_CONCURRENT_RUNS',
   queueMax: 'SOLVER_QUEUE_MAX',
+  schoolQueueMax: 'SOLVER_SCHOOL_QUEUE_MAX',
   queueTtlMinutes: 'GENERATION_QUEUE_TTL_MINUTES',
   leaseSeconds: 'GENERATION_LEASE_SECONDS',
   heartbeatSeconds: 'GENERATION_HEARTBEAT_SECONDS',
@@ -135,6 +139,7 @@ export function resolveRunnerConfig(
     workers,
     concurrency,
     queueMax: readInt(env, KEYS.queueMax, d.queueMax, 1, 10_000),
+    schoolQueueMax: readInt(env, KEYS.schoolQueueMax, d.schoolQueueMax, 1, 10_000),
     queueTtlMinutes: readInt(env, KEYS.queueTtlMinutes, d.queueTtlMinutes, 1, 24 * 60),
     leaseSeconds: readInt(env, KEYS.leaseSeconds, d.leaseSeconds, 2, 3_600),
     heartbeatSeconds: readInt(env, KEYS.heartbeatSeconds, d.heartbeatSeconds, 1, 600),

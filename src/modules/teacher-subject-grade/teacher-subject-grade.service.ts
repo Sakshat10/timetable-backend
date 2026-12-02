@@ -2,6 +2,8 @@ import { type TeacherSubjectGrade } from '@prisma/client';
 import prisma from '../../config/database.js';
 import { type CreateTeacherSubjectGradeInput } from './teacher-subject-grade.schema.js';
 import { AppError, isUniqueViolation } from '../../utils/errors.js';
+import { MAX_LIST_ROWS } from '../../utils/list-bounds.js';
+import { assertYearDraftLocked } from '../../utils/year-lock.js';
 import { fetchTeacherSubjectWithOwnership } from '../teacher-subject/teacher-subject.service.js';
 
 // ---------------------------------------------------------------------------
@@ -88,9 +90,18 @@ export class TeacherSubjectGradeService {
     }
 
     try {
-      return await prisma.teacherSubjectGrade.create({
-        data: { teacherSubjectId, gradeId: data.gradeId },
-        include: { grade: { select: gradeSummarySelect } },
+      return await prisma.$transaction(async (tx) => {
+        await assertYearDraftLocked(tx, grade.academicYearId, DRAFT_ONLY_MESSAGE);
+        // Serialise with every other eligibility change of this link (stream rows included), then apply the precedence rule: a whole-grade row covers every stream of
+        // the grade, so this grade's stream rows become redundant and are removed in the same transaction. Nothing loses eligibility: the grade row covers more.
+        await tx.$queryRaw`SELECT "id" FROM "teacher_subjects" WHERE "id" = ${teacherSubjectId} FOR UPDATE`;
+        await tx.$executeRaw`
+          DELETE FROM "teacher_subject_streams"
+          WHERE "teacherSubjectId" = ${teacherSubjectId} AND "streamId" IN (SELECT "id" FROM "streams" WHERE "gradeId" = ${data.gradeId})`;
+        return tx.teacherSubjectGrade.create({
+          data: { teacherSubjectId, gradeId: data.gradeId },
+          include: { grade: { select: gradeSummarySelect } },
+        });
       });
     } catch (error) {
       if (isUniqueViolation(error)) throw duplicateEligibilityError();
@@ -112,7 +123,8 @@ export class TeacherSubjectGradeService {
     return prisma.teacherSubjectGrade.findMany({
       where: { teacherSubjectId },
       include: { grade: { select: gradeSummarySelect } },
-      orderBy: [{ grade: { academicYear: { startDate: 'desc' } } }, { grade: { displayOrder: 'asc' } }],
+      orderBy: [{ grade: { academicYear: { startDate: 'desc' } } }, { grade: { displayOrder: 'asc' } }, { id: 'asc' }],
+      take: MAX_LIST_ROWS,
     });
   }
 
@@ -151,10 +163,11 @@ export class TeacherSubjectGradeService {
     }
 
     await prisma.$transaction(async (tx) => {
-      // Lock order: teacher_subject (FOR SHARE) then eligibility row, matching assignment validation. A concurrent
-      // gradeScope change (FOR UPDATE on the teacher_subject row) therefore serialises with this delete.
+      await assertYearDraftLocked(tx, grade.academicYearId, DRAFT_ONLY_MESSAGE);
+      // Lock order: year (share), teacher_subject, then the eligibility row, matching assignment validation. The link is locked FOR UPDATE (not SHARE) so that a
+      // concurrent gradeScope change AND a concurrent removal of a stream eligibility of this link wait: the stream rows are part of what this check reads.
       const scopes = await tx.$queryRaw<Array<{ gradeScope: string }>>`
-        SELECT "gradeScope"::text AS "gradeScope" FROM "teacher_subjects" WHERE "id" = ${teacherSubjectId} FOR SHARE`;
+        SELECT "gradeScope"::text AS "gradeScope" FROM "teacher_subjects" WHERE "id" = ${teacherSubjectId} FOR UPDATE`;
       const gradeScope = scopes[0]?.gradeScope;
       if (!gradeScope) {
         throw new AppError(404, 'Teacher-subject relationship not found');
@@ -168,11 +181,13 @@ export class TeacherSubjectGradeService {
       }
 
       // Under ALL_GRADES the row is not what grants eligibility, so removing it cannot orphan an assignment.
+      // Sections of a stream this link is eligible for stay covered by their stream row, so only the other sections of the grade depend on the grade row.
+      const coveredStreams = (await tx.teacherSubjectStream.findMany({ where: { teacherSubjectId, stream: { gradeId } }, select: { streamId: true } })).map((r) => r.streamId);
       const dependents = gradeScope === 'ALL_GRADES' ? 0 : await tx.sectionSubjectTeacher.count({
         where: {
           teacherId: teacherSubject.teacherId,
           subjectRequirement: { subjectId: teacherSubject.subjectId },
-          section: { gradeId },
+          section: { gradeId, ...(coveredStreams.length > 0 ? { OR: [{ streamId: null }, { streamId: { notIn: coveredStreams } }] } : {}) },
         },
       });
 

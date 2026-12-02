@@ -1,7 +1,10 @@
 import { type FastifyRequest, type FastifyReply } from 'fastify';
 import { adminService } from './admin.service.js';
 import { registerAdminSchema, loginAdminSchema, createAdminSchema, type RegisterAdminInput, type LoginAdminInput, type CreateAdminInput } from './admin.schema.js';
-import { handleError } from '../../utils/errors.js';
+import { AppError, handleError } from '../../utils/errors.js';
+import { loginThrottle } from '../../middleware/auth-rate-limits.js';
+import { sendTooManyRequests } from '../../middleware/rate-limit.distributed.js';
+import { sessionCookieAttributes } from '../../config/security.js';
 import { type ApiSuccessResponse } from '../../types/api.js';
 import { type Admin } from '@prisma/client';
 
@@ -64,22 +67,25 @@ export class AdminController {
     request: FastifyRequest<{ Body: LoginAdminInput }>,
     reply: FastifyReply
   ): Promise<void> {
+    // The throttle's gate (a preHandler) already reserved one unit of this client's failure allowance. Exactly one outcome below settles it:
+    //   success -> give it back and clear the account's failure state; wrong password -> keep it used, count it on the account and delay THIS response;
+    //   anything else (invalid body, server error) -> not an authentication failure, give it back.
+    let identity: { schoolId: string; email: string } | undefined;
     try {
       // Validate request body
       const validatedData = loginAdminSchema.parse(request.body);
+      identity = { schoolId: validatedData.schoolId, email: validatedData.email };
 
       // Login admin
       const { admin, sessionToken } = await adminService.loginAdmin(validatedData);
 
       // Set session cookie
-      const isProduction = process.env.NODE_ENV === 'production';
       reply.setCookie(adminService.getSessionCookieName(), sessionToken, {
-        httpOnly: true,
-        secure: isProduction,
-        sameSite: isProduction ? 'strict' : 'lax',
-        path: '/',
+        ...sessionCookieAttributes(process.env.NODE_ENV),
         maxAge: adminService.getSessionDuration() / 1000, // Convert to seconds
       });
+
+      await loginThrottle.recordSuccess(request, identity.schoolId, identity.email);
 
       const response: ApiSuccessResponse<Omit<Admin, 'passwordHash'>> = {
         success: true,
@@ -89,6 +95,15 @@ export class AdminController {
 
       reply.status(200).send(response);
     } catch (error) {
+      if (identity && error instanceof AppError && error.statusCode === 401) {
+        await loginThrottle.recordFailure(request, identity.schoolId, identity.email);
+        // A wrong password from an address already past its failure limit gets the 429 (the password WAS verified; a correct one never reaches here)
+        const retryAfter = loginThrottle.refusalRetryAfter(request);
+        if (retryAfter !== undefined) {
+          sendTooManyRequests(reply, retryAfter);
+          return;
+        }
+      } else await loginThrottle.recordNoVerdict(request);
       handleError(error, reply);
     }
   }
@@ -107,7 +122,7 @@ export class AdminController {
       }
 
       // Clear cookie
-      reply.clearCookie(adminService.getSessionCookieName(), { path: '/' });
+      reply.clearCookie(adminService.getSessionCookieName(), sessionCookieAttributes(process.env.NODE_ENV));
 
       const response: ApiSuccessResponse<null> = {
         success: true,

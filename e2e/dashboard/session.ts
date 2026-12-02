@@ -15,7 +15,7 @@ assertTestPort(Number(u.port));
 const here = dirname(fileURLToPath(import.meta.url));
 const manifest = JSON.parse(readFileSync(join(here, '.run', 'seed-manifest.json'), 'utf8'));
 const res = await fetch(`${BASE}/api/admin/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(manifest.login.request.body) });
-if (res.status === 429) throw new Error('Login is rate limited (5 per 15 minutes). Run: e2e.sh restart');
+if (res.status === 429) throw new Error('Login is rate limited (20 failed attempts per client address per 15 minutes; a correct password is still accepted, so this means a wrong one). Check the manifest credentials, or run: e2e.sh restart');
 if (res.status !== 200) throw new Error(`Login failed with HTTP ${res.status}`);
 const header = res.headers.get('set-cookie') ?? '';
 const [pair] = header.split(';');

@@ -165,7 +165,8 @@ export class TimetableGenerationService {
         sectionCount,
       },
       runner.queueMax,
-      runner.maxDraftsPerYear
+      runner.maxDraftsPerYear,
+      runner.schoolQueueMax
     );
 
     if (!queued.ok) {
@@ -182,6 +183,10 @@ export class TimetableGenerationService {
       }
       if (queued.reason === 'BUSY') {
         throw new AppErrorWithData(503, 'The academic year is being modified by another operation. Please retry in a moment', { code: 'BUSY' }, { 'Retry-After': '2' });
+      }
+      if (queued.reason === 'SCHOOL_QUEUE_LIMIT') {
+        // Only this school's own limit is mentioned: nothing about the shared queue or other schools.
+        throw new AppErrorWithData(503, 'Your school already has the maximum number of timetable generations queued or running. Please wait for one to finish, then try again', null, { 'Retry-After': '30' });
       }
       // No counts: the queue is shared by every school, so its size is not this admin's business.
       throw new AppErrorWithData(503, 'The timetable generation queue is full. Please try again shortly', null, { 'Retry-After': '30' });

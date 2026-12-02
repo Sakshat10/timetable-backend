@@ -19,7 +19,7 @@ const solverProcesses = (): string[] => spawnSync('ps', ['-axo', 'pid,command'],
 
 interface Server { child: ChildProcess; out: () => string; exited: Promise<{ code: number | null; signal: string | null }>; base: string }
 async function startServer(port: number, env: Record<string, string>): Promise<Server> {
-  const child = spawn(process.execPath, ['--import', 'tsx', 'src/server.ts'], { cwd: REPO_ROOT, env: { ...process.env, NODE_ENV: 'production', PORT: String(port), LOG_LEVEL: 'warn', ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, ['--import', 'tsx', 'src/server.ts'], { cwd: REPO_ROOT, env: { ...process.env, NODE_ENV: 'production', PORT: String(port), LOG_LEVEL: 'warn', ENABLE_API_DOCS: 'true', ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
   let out = '';
   child.stdout?.on('data', (d: Buffer) => { out = (out + d.toString()).slice(-6_000); });
   child.stderr?.on('data', (d: Buffer) => { out = (out + d.toString()).slice(-6_000); });

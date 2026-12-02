@@ -2,6 +2,10 @@ import { type Prisma, type Section } from '@prisma/client';
 import prisma from '../../config/database.js';
 import { type CreateSectionInput, type UpdateSectionInput } from './section.schema.js';
 import { AppError } from '../../utils/errors.js';
+import { assertYearDraftLocked } from '../../utils/year-lock.js';
+import { MAX_LIST_ROWS } from '../../utils/list-bounds.js';
+
+const SECTION_DRAFT_MESSAGE = 'Sections can only be modified while the academic year is in DRAFT status';
 
 // ---------------------------------------------------------------------------
 // Return type — Section enriched with optional stream data for responses
@@ -150,6 +154,8 @@ export class SectionService {
     // first's committed row. Creates for different grades do not block.
     // ------------------------------------------------------------------
     const section = await prisma.$transaction(async (tx) => {
+      // Lock order everywhere: academic year (share) before grade (update)
+      await assertYearDraftLocked(tx, grade.academicYearId, SECTION_DRAFT_MESSAGE);
       await tx.$queryRaw`SELECT "id" FROM "grades" WHERE "id" = ${data.gradeId} FOR UPDATE`;
 
       const mode = await getGradeMixingMode(tx, data.gradeId);
@@ -228,7 +234,9 @@ export class SectionService {
       orderBy: [
         { stream: { name: 'asc' } },
         { code: 'asc' },
+        { id: 'asc' },
       ],
+      take: MAX_LIST_ROWS,
     });
 
     return sections as SectionWithStream[];
@@ -315,10 +323,13 @@ export class SectionService {
       updateData.code = newCode;
     }
 
-    const updated = await prisma.section.update({
-      where: { id: sectionId },
-      data: updateData,
-      include: { stream: true },
+    const updated = await prisma.$transaction(async (tx) => {
+      await assertYearDraftLocked(tx, existing.grade.academicYearId, SECTION_DRAFT_MESSAGE);
+      return tx.section.update({
+        where: { id: sectionId },
+        data: updateData,
+        include: { stream: true },
+      });
     });
 
     return updated as SectionWithStream;

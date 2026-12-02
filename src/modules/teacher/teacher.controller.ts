@@ -81,7 +81,7 @@ export class TeacherController {
         throw new Error('Authentication required');
       }
       const query = listTeachersQuerySchema.parse(request.query);
-      const teachers = await teacherService.getTeachers(request.admin.schoolId, query.isActive);
+      const teachers = await teacherService.getTeachers(request.admin.schoolId, query.isActive, { limit: query.limit, offset: query.offset });
       const response: ApiSuccessResponse<TeacherWithSubjects[]> = {
         success: true,
         message: 'Teachers retrieved successfully',

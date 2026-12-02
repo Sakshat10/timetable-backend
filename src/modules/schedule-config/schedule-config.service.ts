@@ -9,6 +9,7 @@ import {
 } from './schedule-config.schema.js';
 import { effectiveSchedule } from './schedule-config.effective.js';
 import { AppError, isUniqueViolation } from '../../utils/errors.js';
+import { MAX_LIST_ROWS } from '../../utils/list-bounds.js';
 
 // ---------------------------------------------------------------------------
 // The simplified schedule: working days + teaching periods per day + exactly one break position. No clock times are written, validated or required.
@@ -172,7 +173,8 @@ export class ScheduleConfigService {
     const rows = await prisma.scheduleConfig.findMany({
       where: { academicYear: { schoolId, ...(filters.academicYearId !== undefined && { id: filters.academicYearId }) } },
       include: configInclude,
-      orderBy: { academicYear: { startDate: 'desc' } },
+      orderBy: [{ academicYear: { startDate: 'desc' } }, { id: 'asc' }],
+      take: MAX_LIST_ROWS,
     });
     return rows.map(toDocument);
   }

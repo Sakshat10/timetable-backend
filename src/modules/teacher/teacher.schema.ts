@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { pageQueryShape } from '../../utils/list-bounds.js';
 
 // ---------------------------------------------------------------------------
 // Field schemas
@@ -71,6 +72,7 @@ export const listTeachersQuerySchema = z.object({
   isActive: z
     .union([z.boolean(), z.enum(['true', 'false']).transform((value) => value === 'true')])
     .optional(),
+  ...pageQueryShape,
 });
 
 export const teacherIdParamSchema = z.object({

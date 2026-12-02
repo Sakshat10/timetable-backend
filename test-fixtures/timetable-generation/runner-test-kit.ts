@@ -16,6 +16,14 @@ import type { SolverAttempt } from '../../src/modules/timetable-generation/timet
 
 /** The unwrapped client: hand THIS to the code under test (runner, repository, persistence) so its real behaviour is exercised. */
 export const rawPrisma = rawPrismaClient;
+/**
+ * Tests that start MANY expensive operations as one admin/school (far beyond the production allowances) clear the operation counters of the disposable
+ * test database first. The limits themselves are tested in test-operation-limits.ts.
+ */
+export async function resetOperationLimits(): Promise<void> {
+  await rawPrismaClient.$executeRaw`DELETE FROM "rate_limit_counters" WHERE "key" ~ '^(generation-school|generation-admin|feasibility|auto-assign|version-clone|bulk-write|staleness):'`;
+}
+export const resetGenerationLimits = resetOperationLimits;
 export const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
 // The tests' OWN queries go through a client that retries READS after a dropped database connection (a known Neon behaviour),
@@ -217,12 +225,14 @@ export async function stampLegacyPeriodTimes(versionId: string, configId: string
   await prisma.$executeRaw`UPDATE "timetable_versions" SET "periodTimes" = ${JSON.stringify(rows)}::jsonb, "periodTimesCapturedAt" = now() WHERE "id" = ${versionId}`;
 }
 
-export async function enqueueFor(world: World, year: SeededYear | string, over: { seed?: number; reproducible?: boolean; queueMax?: number; sections?: number } = {}) {
+export async function enqueueFor(world: World, year: SeededYear | string, over: { seed?: number; reproducible?: boolean; queueMax?: number; schoolQueueMax?: number; sections?: number } = {}) {
   const repo = new RunRepository(prisma);
   const yearId = typeof year === 'string' ? year : year.yearId;
   return repo.enqueue(
     { schoolId: world.schoolId, academicYearId: yearId, requestedById: world.adminId, options: { seed: over.seed ?? 1, reproducible: over.reproducible ?? false }, timeLimitSeconds: 10, workers: 2, sectionCount: over.sections ?? 3 },
-    over.queueMax ?? 10_000
+    over.queueMax ?? 10_000,
+    undefined,
+    over.schoolQueueMax ?? 10_000
   );
 }
 
@@ -246,7 +256,7 @@ export async function waitTerminal(id: string, timeoutMs = 60_000): Promise<RunR
 // Runner configuration and logging for tests
 // ---------------------------------------------------------------------------------------------------------------
 export const fastConfig = (over: Partial<RunnerConfig> = {}): RunnerConfig => ({
-  enabled: true, workers: 2, concurrency: 2, queueMax: 100, queueTtlMinutes: 30, leaseSeconds: 6, heartbeatSeconds: 1, heartbeatMaxFailures: 3,
+  enabled: true, workers: 2, concurrency: 2, queueMax: 100, schoolQueueMax: 100, queueTtlMinutes: 30, leaseSeconds: 6, heartbeatSeconds: 1, heartbeatMaxFailures: 3,
   tickSeconds: 1, maxAttempts: 2, shutdownGraceSeconds: 20, persistMaxRetries: 2, persistLockTimeoutSeconds: 5, maxDraftsPerYear: 20, ...over,
 });
 

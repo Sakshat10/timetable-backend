@@ -1,7 +1,7 @@
 import { type FastifyInstance, type FastifySchemaCompiler } from 'fastify';
 import { adminController } from './admin.controller.js';
 import { authMiddleware } from '../../middleware/auth.middleware.js';
-import { authRateLimiter, registrationRateLimiter } from '../../middleware/rate-limit.middleware.js';
+import { loginThrottle, registrationRateLimiter } from '../../middleware/auth-rate-limits.js';
 import { type CreateAdminInput, type LoginAdminInput, type RegisterAdminInput } from './admin.schema.js';
 
 // POST /admins validates with Zod in the controller (strict: unknown fields such as schoolId are a 400 in the standard envelope), not with
@@ -168,7 +168,7 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
     schema: {
       tags: ['Admin'],
       summary: 'Admin login',
-      description: 'Login as admin and receive session cookie (rate-limited to 5 per 15 minutes)',
+      description: 'Login as admin and receive session cookie. Rate-limited per client address to 20 FAILED attempts per 15 minutes (successful logins do not count; 429 with Retry-After), and wrong passwords for one account are answered with a bounded progressive delay (at most 8 seconds). A correct password is never delayed or refused because of earlier failures.',
       body: {
         type: 'object',
         required: ['schoolId', 'email', 'password'],
@@ -181,10 +181,12 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
           email: {
             type: 'string',
             format: 'email',
+            maxLength: 254,
             description: 'Admin email',
           },
           password: {
             type: 'string',
+            maxLength: 100,
             description: 'Admin password',
           },
         },
@@ -227,7 +229,7 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
         },
       },
     },
-    preHandler: authRateLimiter,
+    preHandler: (request, reply) => loginThrottle.gate(request, reply),
     handler: adminController.login.bind(adminController),
   });
 

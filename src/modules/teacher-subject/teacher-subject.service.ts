@@ -5,12 +5,18 @@ import {
   type UpdateTeacherSubjectInput,
 } from './teacher-subject.schema.js';
 import { AppError, isUniqueViolation } from '../../utils/errors.js';
+import { MAX_LIST_ROWS } from '../../utils/list-bounds.js';
 
 // ---------------------------------------------------------------------------
 // Return type — TeacherSubject enriched with the subject summary
 // ---------------------------------------------------------------------------
 export interface TeacherSubjectWithSubject extends TeacherSubject {
   subject: { id: string; name: string; code: string };
+  /**
+   * Only in the LIST response (GET /teachers/:teacherId/subjects): the streams this link is eligible for individually (stream-level eligibility). A grade
+   * eligibility (GET /teacher-subjects/:id/grades) covers the whole grade, all its streams included, and is NOT repeated here. Empty: no stream-level eligibility.
+   */
+  streamEligibility?: Array<{ streamId: string; streamName: string; streamCode: string; gradeId: string; gradeName: string; academicYearId: string }>;
 }
 
 const subjectSummarySelect = { id: true, name: true, code: true } as const;
@@ -133,11 +139,19 @@ export class TeacherSubjectService {
   ): Promise<TeacherSubjectWithSubject[]> {
     await fetchTeacherWithOwnership(teacherId, schoolId);
 
-    return prisma.teacherSubject.findMany({
+    const rows = await prisma.teacherSubject.findMany({
       where: { teacherId },
-      include: { subject: { select: subjectSummarySelect } },
-      orderBy: [{ subject: { name: 'asc' } }, { subject: { code: 'asc' } }],
+      include: {
+        subject: { select: subjectSummarySelect },
+        streams: { select: { stream: { select: { id: true, name: true, code: true, gradeId: true, grade: { select: { name: true, academicYearId: true } } } } }, orderBy: [{ stream: { name: 'asc' } }, { id: 'asc' }] },
+      },
+      orderBy: [{ subject: { name: 'asc' } }, { subject: { code: 'asc' } }, { id: 'asc' }],
+      take: MAX_LIST_ROWS,
     });
+    return rows.map(({ streams, ...link }) => ({
+      ...link,
+      streamEligibility: streams.map((r) => ({ streamId: r.stream.id, streamName: r.stream.name, streamCode: r.stream.code, gradeId: r.stream.gradeId, gradeName: r.stream.grade.name, academicYearId: r.stream.grade.academicYearId })),
+    }));
   }
 
   /**
@@ -149,7 +163,7 @@ export class TeacherSubjectService {
    * FOR SHARE (lock order: teacher, this row, the eligibility row), so the two serialise.
    *
    * Narrowing ALL_GRADES -> SELECTED_GRADES is refused (409) while an assignment of this teacher and subject in a DRAFT academic year teaches a
-   * grade without an explicit eligibility row: it would become ineligible (feasibility and generation would reject it). Add the grade rows
+   * grade without an explicit eligibility row (a whole-grade row, or for a streamed section a row for its stream): it would become ineligible (feasibility and generation would reject it). Add the grade rows
    * first (allowed while ALL_GRADES, and ignored until then), or change the assignments. Assignments in ACTIVE or COMPLETED years are
    * history and are not considered. Widening SELECTED_GRADES -> ALL_GRADES needs no check.
    */
@@ -185,12 +199,13 @@ export class TeacherSubjectService {
           JOIN "academic_years" y ON y."id" = g."academicYearId"
           WHERE sst."teacherId" = ${current.teacherId} AND r."subjectId" = ${current.subjectId} AND y."status" = 'DRAFT'::"AcademicYearStatus"
             AND NOT EXISTS (SELECT 1 FROM "teacher_subject_grades" tsg WHERE tsg."teacherSubjectId" = ${teacherSubjectId} AND tsg."gradeId" = g."id")
+            AND NOT (s."streamId" IS NOT NULL AND EXISTS (SELECT 1 FROM "teacher_subject_streams" tss WHERE tss."teacherSubjectId" = ${teacherSubjectId} AND tss."streamId" = s."streamId"))
           GROUP BY g."name", g."displayOrder" ORDER BY g."displayOrder" LIMIT 5`;
         if (uncovered.length > 0) {
           const total = uncovered.reduce((n, g) => n + g.assignments, 0);
           throw new AppError(
             409,
-            `Cannot restrict this teacher subject to selected grades: ${total}${uncovered.length === 5 ? '+' : ''} assignment(s) in DRAFT academic years teach grades without an explicit eligibility (${uncovered.map((g) => g.gradeName).join(', ')}). ` +
+            `Cannot restrict this teacher subject to selected grades: ${total}${uncovered.length === 5 ? '+' : ''} assignment(s) in DRAFT academic years teach grades or streams without an explicit eligibility (${uncovered.map((g) => g.gradeName).join(', ')}). ` +
               'Add the eligibility for those grades first, or change those assignments.'
           );
         }

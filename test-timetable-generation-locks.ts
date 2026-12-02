@@ -29,6 +29,7 @@ import {
   assertQueueIsEmpty, captureLogger, createWorld, destroyWorld, EXISTING_TABLES, fastConfig, fingerprint, getRun, newTableCounts, noSolution, prisma, rawPrisma, ScriptedSolver,
   seedYear, solution, waitFor, waitTerminal, watchdog, type SeededYear, type World,
 } from './test-fixtures/timetable-generation/runner-test-kit.js';
+import { resetOperationLimits } from './test-fixtures/timetable-generation/runner-test-kit.js';
 
 let pass = 0;
 let fail = 0;
@@ -63,6 +64,7 @@ async function main(): Promise<void> {
 
   interface Reply { status: number; body: Record<string, any>; text: string }
   const call = async (method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, cookie: string | null, payload?: unknown): Promise<Reply> => {
+    if (method !== 'GET') await resetOperationLimits();
     const res = await app.inject({ method, url, ...(cookie ? { headers: { cookie: `session_token=${cookie}` } } : {}), ...(payload !== undefined ? { payload: payload as object } : {}) });
     let body: Record<string, any> = {};
     try { body = JSON.parse(res.body); } catch { /* not JSON */ }

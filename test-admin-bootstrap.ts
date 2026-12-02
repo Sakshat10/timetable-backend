@@ -44,9 +44,11 @@ const sha256 = (v: string): string => createHash('sha256').update(v, 'utf8').dig
 const PASSWORD = 'Boot#Test-Pass-2030';
 const RUN = Date.now().toString(36);
 let schoolN = 0;
+// The shared rate-limit counters live in the database and survive between runs, so every client address must be NEW for each run (not just for each request).
+const RUN_IP = Math.floor(Math.random() * 60_000) + 1_000;
 let ipN = 0;
 /** A distinct client address per request, so the (separately tested) rate limits never interfere with the scenario under test. */
-const nextIp = (): string => { ipN++; return `10.${(ipN >> 16) & 255}.${(ipN >> 8) & 255}.${ipN & 255}`; };
+const nextIp = (): string => { ipN++; return `${100 + ((ipN >> 8) % 100)}.${(RUN_IP >> 8) & 255}.${RUN_IP & 255}.${ipN & 255}`; };
 
 interface Reply { status: number; body: any; text: string }
 
@@ -455,17 +457,17 @@ async function main(): Promise<void> {
     {
       const R = await createSchool('rate');
       everyToken.push(R.token);
-      const ip = '203.0.113.201';
+      const ip = `198.18.${RUN_IP >> 8 & 255}.${RUN_IP & 255}`; // new for every run: the counters persist
       const statuses: number[] = [];
       for (let i = 0; i < 3; i++) statuses.push((await register(R.id, generateSetupToken(), {}, ip)).status);
       const fourth = await register(R.id, R.token, { email: 'rate-owner@bootstrap.test' }, ip);
       check('registration is limited to 3 per client per hour: three refused attempts (401), then the 4th is 429', statuses.join() === '401,401,401' && fourth.status === 429, `${statuses.join()} ${fourth.status}`);
       check('...the 429 happened BEFORE the token was looked at: the valid token is still unused and works from another client', (await tokenRow(R.id))?.consumedAt === null && (await register(R.id, R.token, { email: 'rate-owner@bootstrap.test' })).status === 201);
-      const sIp = '203.0.113.202';
-      const s1 = await call('POST', '/api/schools', { body: { name: 'rate 1', code: `M11BT_${RUN}_RATE1`.toUpperCase(), schoolType: 'PRIMARY' }, ip: sIp });
-      const s2 = await call('POST', '/api/schools', { body: { name: 'rate 2', code: `M11BT_${RUN}_RATE2`.toUpperCase(), schoolType: 'PRIMARY' }, ip: sIp });
-      if (s1.status === 201) everyToken.push(s1.body.data.setupToken);
-      check('school creation is limited to 1 per client per 24 hours (the second from the same client is 429 and creates no school or token)', s1.status === 201 && s2.status === 429 && (await prisma.school.count({ where: { code: `M11BT_${RUN}_RATE2`.toUpperCase() } })) === 0);
+      const sIp = `198.19.${RUN_IP >> 8 & 255}.${RUN_IP & 255}`; // school creation counters are shared (PostgreSQL) and persist: new for every run
+      const made = [];
+      for (let i = 1; i <= 4; i++) made.push(await call('POST', '/api/schools', { body: { name: `rate ${i}`, code: `M11BT_${RUN}_RATE${i}`.toUpperCase(), schoolType: 'PRIMARY' }, ip: sIp }));
+      for (const m of made) if (m.status === 201) everyToken.push(m.body.data.setupToken);
+      check('school creation is limited to 3 per client per 24 hours (the 4th from the same client is 429 and creates no school or token)', made.slice(0, 3).every((m) => m.status === 201) && made[3]!.status === 429 && (await prisma.school.count({ where: { code: `M11BT_${RUN}_RATE4`.toUpperCase() } })) === 0, made.map((m) => m.status).join());
     }
   } finally {
     section('12. Cleanup and proof that nothing existing changed');

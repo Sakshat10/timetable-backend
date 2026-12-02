@@ -1,5 +1,6 @@
 import { type FastifyInstance, type FastifySchemaCompiler } from 'fastify';
 import { timetableVersionController } from './timetable-version.controller.js';
+import { cloneLimiter, stalenessLimiter } from '../../middleware/operation-limits.js';
 import { authMiddleware } from '../../middleware/auth.middleware.js';
 import { DAYS_OF_WEEK, SOLUTION_SOURCES, SOLVER_STATUSES, VERSION_STATUSES, type ListVersionsQuery, type LocksBody, type MoveBody, type CloneBodyInput, type PublishBody, type TimetableViewQueryInput, type VersionParams } from './timetable-version.schema.js';
 
@@ -52,7 +53,7 @@ const summaryProperties = {
 } as const;
 
 /** Phase 7F-3: present on a listed version only when includeStaleness=true. */
-const stalenessReasons = ['NONE', 'CONFIGURATION_CHANGED', 'CONFIGURATION_NOT_NORMALIZABLE', 'SNAPSHOT_UNUSABLE', 'ASSESSMENT_FAILED'] as const;
+const stalenessReasons = ['NONE', 'CONFIGURATION_CHANGED', 'CONFIGURATION_NOT_NORMALIZABLE', 'SNAPSHOT_UNUSABLE', 'ASSESSMENT_FAILED', 'NOT_ASSESSED'] as const;
 const stalenessListProperties = {
   isStale: { type: 'boolean', nullable: true, description: 'Only with includeStaleness=true. true: the live configuration differs from the one the timetable was generated from. null: could not be established (see staleReason).' },
   staleReason: { type: 'string', enum: [...stalenessReasons], description: 'Only with includeStaleness=true' },
@@ -94,7 +95,8 @@ export async function timetableVersionRoutes(app: FastifyInstance): Promise<void
         'live configuration is not the one the timetable was generated from (staleReason CONFIGURATION_CHANGED, or CONFIGURATION_NOT_NORMALIZABLE when it no ' +
         'longer forms a valid problem), false with NONE otherwise, and null when it could not be established (SNAPSHOT_UNUSABLE: the stored snapshot cannot be read). ' +
         'The live configuration is read once for the whole list, and versions that share a configuration are assessed once, so the extra cost does not grow with ' +
-        'the number of versions. PUBLISHED and ARCHIVED versions are assessed too.',
+        'the number of versions. PUBLISHED and ARCHIVED versions are assessed too. At most the 50 newest versions are assessed per request; older ones carry ' +
+        'isStale null and staleReason NOT_ASSESSED. includeStaleness=true is limited to 60 requests per school per 5 minutes (429 with Retry-After).',
       security: [{ cookieAuth: [] }],
       querystring: {
         type: 'object',
@@ -114,7 +116,8 @@ export async function timetableVersionRoutes(app: FastifyInstance): Promise<void
       },
     },
     validatorCompiler: deferToZodValidator,
-    preHandler: authMiddleware,
+    preHandler: [authMiddleware, stalenessLimiter.preHandler],
+    onResponse: stalenessLimiter.onResponse,
     handler: timetableVersionController.list.bind(timetableVersionController),
   });
 
@@ -263,7 +266,8 @@ export async function timetableVersionRoutes(app: FastifyInstance): Promise<void
       },
     },
     validatorCompiler: deferToZodValidator,
-    preHandler: authMiddleware,
+    preHandler: [authMiddleware, cloneLimiter.preHandler],
+    onResponse: cloneLimiter.onResponse,
     handler: timetableVersionController.clone.bind(timetableVersionController),
   });
 

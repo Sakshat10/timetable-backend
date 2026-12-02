@@ -1,5 +1,6 @@
 import { type FastifyInstance, type FastifySchemaCompiler } from 'fastify';
 import { timetableGenerationController } from './timetable-generation.controller.js';
+import { generationLimiter } from '../../middleware/operation-limits.js';
 import { authMiddleware } from '../../middleware/auth.middleware.js';
 import { FAILURE_CODES, RUN_STATUSES, type GenerationParams, type ListGenerationsQuery, type StartGenerationBody } from './timetable-generation.schema.js';
 
@@ -152,7 +153,8 @@ export async function timetableGenerationRoutes(app: FastifyInstance): Promise<v
       },
     },
     validatorCompiler: deferToZodValidator,
-    preHandler: authMiddleware,
+    preHandler: [authMiddleware, generationLimiter.preHandler],
+    onResponse: generationLimiter.onResponse,
     handler: timetableGenerationController.start.bind(timetableGenerationController),
   });
 

@@ -57,8 +57,10 @@ The teacher must belong to the school, be **active**, have a `TeacherSubject` fo
 subject (**subject qualification**, always required) **and** be allowed to teach the section's grade
 (**grade eligibility**): either the link's `gradeScope` is `ALL_GRADES` (an explicit admin choice), or the link is
 `SELECTED_GRADES` (the default) and a `TeacherSubjectGrade` row exists for the grade. A missing eligibility row is
-never read as permission for other grades. Failures are **400** with a message (inactive, not linked to the
-subject, not eligible for the grade).
+never read as permission for other grades. For a section of a **stream**, a `TeacherSubjectStream` row for that
+stream also qualifies (stream-level eligibility; a grade row still covers every stream, and a row for another stream
+does not). Failures are **400** with a message (inactive, not linked to the subject, not eligible for the grade or
+for the section's stream).
 
 ### Academic-year status
 Create, PATCH and DELETE only while the section's academic year is **DRAFT** (otherwise 400). GET and the

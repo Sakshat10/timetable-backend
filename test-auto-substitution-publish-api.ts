@@ -14,6 +14,7 @@ import { DEFAULT_TIME_POLICY } from './src/modules/timetable-generation/timetabl
 import { eachDate, weekdayOf } from './src/modules/substitution/substitution.core.js';
 import { captureLogger, createWorld, destroyWorld, fastConfig, prisma, rawPrisma, ScriptedSolver, seedYear, solution, waitTerminal, type SeededYear, type World } from './test-fixtures/timetable-generation/runner-test-kit.js';
 import { type SolverClient } from './src/modules/timetable-generation/timetable-generation.solver-client.js';
+import { resetOperationLimits } from './test-fixtures/timetable-generation/runner-test-kit.js';
 
 let pass = 0;
 let fail = 0;
@@ -35,6 +36,7 @@ async function main(): Promise<void> {
 
   interface Reply { status: number; body: Record<string, any> }
   const call = async (method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', url: string, cookie: string | null, payload?: unknown): Promise<Reply> => {
+    if (method !== 'GET') await resetOperationLimits();
     const res = await app.inject({ method, url, ...(cookie ? { headers: { cookie: `session_token=${cookie}` } } : {}), ...(payload !== undefined ? { payload: payload as object } : {}) });
     let body: Record<string, any> = {};
     try { body = JSON.parse(res.body); } catch { /* not JSON */ }
@@ -148,7 +150,7 @@ async function main(): Promise<void> {
     const realTx = appPrisma.$transaction.bind(appPrisma);
     (substitutionService as any).afterPublish = async (...args: any[]) => {
       let calls = 0;
-      (appPrisma as any).$transaction = (...t: any[]) => { calls++; return calls >= 2 ? Promise.reject(new Error('simulated allocation failure')) : (realTx as any)(...t); }; // 1st = the reconciliation, 2nd = the allocation
+      (appPrisma as any).$transaction = (...t: any[]) => { calls++; return calls >= 3 ? Promise.reject(new Error('simulated allocation failure')) : (realTx as any)(...t); }; // 1st and 2nd = the reconciliation (its obsolete step and its create step, each a bounded transaction), 3rd = the allocation
       try { return await (realAfterPublish as any)(...args); } finally { (appPrisma as any).$transaction = realTx; }
     };
     let p3: Reply;

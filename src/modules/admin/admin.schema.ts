@@ -49,10 +49,11 @@ export const loginAdminSchema = z.object({
   schoolId: z.string().uuid('Invalid school ID format'),
   email: z
     .string()
+    .max(254, 'Email is too long')
     .email('Invalid email format')
     .toLowerCase()
     .trim(),
-  password: z.string().min(1, 'Password is required'),
+  password: z.string().min(1, 'Password is required').max(100, 'Password is too long'),
 });
 
 export type RegisterAdminInput = z.infer<typeof registerAdminSchema>;

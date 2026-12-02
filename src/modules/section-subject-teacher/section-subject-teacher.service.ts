@@ -6,6 +6,8 @@ import {
   type UpdateSectionSubjectTeacherInput,
 } from './section-subject-teacher.schema.js';
 import { AppError, isUniqueViolation } from '../../utils/errors.js';
+import { assertYearDraftLocked } from '../../utils/year-lock.js';
+import { pageArgs } from '../../utils/list-bounds.js';
 import { assertSectionInScope } from '../subject-requirement/requirement-scope.js';
 
 // ---------------------------------------------------------------------------
@@ -186,14 +188,16 @@ async function fetchAssignmentWithOwnership(assignmentId: string, schoolId: stri
  *  1. teacher exists (404), belongs to the school (403)
  *  2. teacher is active (400)
  *  3. teacher is linked to the subject (400)
- *  4. that link is eligible for the grade (400): gradeScope ALL_GRADES, or an explicit eligibility row
+ *  4. that link is eligible for the section (400): gradeScope ALL_GRADES, a whole-grade eligibility row, or (streamed section) a row for the section's own stream
  */
 async function validateTeacherForAssignment(
   tx: Prisma.TransactionClient,
   schoolId: string,
   teacherId: string,
   subjectId: string,
-  gradeId: string
+  gradeId: string,
+  /** The section's stream (null for an unstreamed grade). A stream eligibility row covers ONLY sections of that stream. */
+  streamId: string | null
 ): Promise<void> {
   const teachers = await tx.$queryRaw<Array<{ id: string; schoolId: string; isActive: boolean }>>`
     SELECT "id", "schoolId", "isActive" FROM "teachers" WHERE "id" = ${teacherId} FOR SHARE`;
@@ -228,9 +232,25 @@ async function validateTeacherForAssignment(
     SELECT "id" FROM "teacher_subject_grades"
     WHERE "teacherSubjectId" = ${teacherSubject.id} AND "gradeId" = ${gradeId} FOR SHARE`;
 
-  if (eligibility.length === 0) {
-    throw new AppError(400, 'The teacher is not eligible to teach this subject for the section\'s grade');
+  // A whole-grade row covers every stream of the grade
+  if (eligibility.length > 0) return;
+
+  // Otherwise a streamed section may be covered by a row for ITS stream (and only that stream). Locked FOR SHARE like the grade row, so removing it waits.
+  if (streamId !== null) {
+    const streamRows = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT "id" FROM "teacher_subject_streams"
+      WHERE "teacherSubjectId" = ${teacherSubject.id} AND "streamId" = ${streamId} FOR SHARE`;
+    if (streamRows.length > 0) return;
+    // wording: a stream problem when the teacher is eligible for other streams of this grade, the unchanged grade message otherwise
+    const others = await tx.$queryRaw<Array<{ n: number }>>`
+      SELECT count(*)::int AS n FROM "teacher_subject_streams" tss JOIN "streams" st ON st."id" = tss."streamId"
+      WHERE tss."teacherSubjectId" = ${teacherSubject.id} AND st."gradeId" = ${gradeId}`;
+    if ((others[0]?.n ?? 0) > 0) {
+      throw new AppError(400, 'The teacher is not eligible to teach this subject for the section\'s stream');
+    }
   }
+
+  throw new AppError(400, 'The teacher is not eligible to teach this subject for the section\'s grade');
 }
 
 // ---------------------------------------------------------------------------
@@ -265,6 +285,7 @@ export class SectionSubjectTeacherService {
 
     try {
       const created = await prisma.$transaction(async (tx) => {
+        await assertYearDraftLocked(tx, section.grade.academicYearId, DRAFT_ONLY_MESSAGE);
         // A SELECTED_SECTIONS requirement applies only to its sections (re-checked under a share lock on the requirement)
         await assertSectionInScope(tx, data.subjectRequirementId, data.sectionId);
         await validateTeacherForAssignment(
@@ -272,7 +293,8 @@ export class SectionSubjectTeacherService {
           schoolId,
           data.teacherId,
           requirement.subjectId,
-          section.gradeId
+          section.gradeId,
+          section.streamId
         );
 
         const existing = await tx.sectionSubjectTeacher.findUnique({
@@ -393,7 +415,9 @@ export class SectionSubjectTeacherService {
         { section: { name: 'asc' } },
         { section: { code: 'asc' } },
         { subjectRequirement: { subject: { name: 'asc' } } },
+        { id: 'asc' },
       ],
+      ...pageArgs(filters),
     });
 
     return rows.map(toDetail);
@@ -432,13 +456,15 @@ export class SectionSubjectTeacherService {
     assertSectionMatchesRequirement(owned.section, owned.subjectRequirement);
 
     const updated = await prisma.$transaction(async (tx) => {
+      await assertYearDraftLocked(tx, owned.section.grade.academicYearId, DRAFT_ONLY_MESSAGE);
       await assertSectionInScope(tx, owned.subjectRequirement.id, owned.section.id);
       await validateTeacherForAssignment(
         tx,
         schoolId,
         data.teacherId,
         owned.subjectRequirement.subjectId,
-        owned.section.gradeId
+        owned.section.gradeId,
+        owned.section.streamId
       );
 
       return tx.sectionSubjectTeacher.update({
@@ -463,7 +489,10 @@ export class SectionSubjectTeacherService {
     }
 
     // A concurrent duplicate delete surfaces as Prisma P2025, which handleError maps to 404.
-    await prisma.sectionSubjectTeacher.delete({ where: { id: assignmentId } });
+    await prisma.$transaction(async (tx) => {
+      await assertYearDraftLocked(tx, owned.section.grade.academicYearId, DRAFT_ONLY_MESSAGE);
+      await tx.sectionSubjectTeacher.delete({ where: { id: assignmentId } });
+    });
   }
 
   private async loadDetail(assignmentId: string): Promise<SectionSubjectTeacherDetail> {

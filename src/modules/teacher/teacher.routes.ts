@@ -1,5 +1,6 @@
 import { type FastifyInstance } from 'fastify';
 import { teacherController } from './teacher.controller.js';
+import { bulkWriteLimiter } from '../../middleware/operation-limits.js';
 import { authMiddleware } from '../../middleware/auth.middleware.js';
 import {
   type CreateTeacherBody,
@@ -170,7 +171,8 @@ export async function teacherRoutes(app: FastifyInstance): Promise<void> {
         409: { description: 'Employee code exists (row-specific), or the key was used with a different body', ...validationErrorSchema },
       },
     },
-    preHandler: authMiddleware,
+    preHandler: [authMiddleware, bulkWriteLimiter.preHandler],
+    onResponse: bulkWriteLimiter.onResponse,
     handler: teacherController.createTeachersBulk.bind(teacherController),
   });
 

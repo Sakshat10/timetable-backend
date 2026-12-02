@@ -1,9 +1,28 @@
 import { type FastifyInstance } from 'fastify';
 import swagger from '@fastify/swagger';
 import swaggerUi from '@fastify/swagger-ui';
+import { isRelaxedEnvironment } from './security.js';
 
-export async function registerSwagger(app: FastifyInstance): Promise<void> {
-  // Register Swagger plugin
+/**
+ * Whether the public API documentation (the /docs UI and /docs/json) is served (audit finding B-7).
+ * Default: only in development and test. Anywhere else (production, staging, an unset NODE_ENV) it is OFF.
+ * ENABLE_API_DOCS=true|1|yes turns it on explicitly; ENABLE_API_DOCS=false|0|no turns it off even in development.
+ * Any other value is a startup error.
+ */
+export function apiDocsEnabled(settings: Record<string, string | undefined>): boolean {
+  const raw = settings.ENABLE_API_DOCS?.trim().toLowerCase() ?? '';
+  if (raw === '') return isRelaxedEnvironment(settings.NODE_ENV);
+  if (['true', '1', 'yes'].includes(raw)) return true;
+  if (['false', '0', 'no'].includes(raw)) return false;
+  throw new Error('ENABLE_API_DOCS must be true or false');
+}
+
+export async function registerSwagger(app: FastifyInstance, settings: Record<string, string | undefined> = process.env): Promise<void> {
+  // Validate first, so a bad ENABLE_API_DOCS stops the app at startup.
+  const serveDocs = apiDocsEnabled(settings);
+
+  // The spec generator is always registered: it only builds the OpenAPI document in memory (app.swagger(), used by the tests)
+  // and adds no routes. Only swagger-ui, below, publishes it over HTTP.
   await app.register(swagger, {
     openapi: {
       info: {
@@ -29,6 +48,7 @@ export async function registerSwagger(app: FastifyInstance): Promise<void> {
         { name: 'Teacher', description: 'Teacher management endpoints (school-level teacher masters)' },
         { name: 'Teacher Subject', description: 'Teacher to subject association endpoints' },
         { name: 'Teacher Subject Grade', description: 'Teacher subject grade eligibility endpoints (academic-year specific)' },
+        { name: 'Teacher Subject Stream', description: 'Teacher subject stream eligibility endpoints (one stream of a grade; a grade eligibility covers all its streams)' },
         { name: 'Subject Requirement', description: 'Weekly period requirements per grade or stream and subject (academic-year specific)' },
         { name: 'Section Subject Teacher', description: 'Which teacher teaches which subject to which section (academic-year specific, configuration only)' },
         { name: 'Schedule Config', description: 'The standard weekly time grid per academic year: working days, periods and timing events' },
@@ -52,7 +72,9 @@ export async function registerSwagger(app: FastifyInstance): Promise<void> {
     },
   });
 
-  // Register Swagger UI
+  if (!serveDocs) return;
+
+  // Register Swagger UI (the /docs routes)
   await app.register(swaggerUi, {
     routePrefix: '/docs',
     uiConfig: {

@@ -27,6 +27,7 @@ import {
   assertQueueIsEmpty, captureLogger, createWorld, destroyWorld, EXISTING_TABLES, fastConfig, fingerprint, mustEnqueue, newTableCounts, prisma, rawPrisma, ScriptedSolver, seedYear, sleep,
   solution, waitTerminal, type SeededYear, type SolveCtx, type World,
 } from './test-fixtures/timetable-generation/runner-test-kit.js';
+import { resetOperationLimits } from './test-fixtures/timetable-generation/runner-test-kit.js';
 
 let pass = 0;
 let fail = 0;
@@ -51,7 +52,7 @@ async function main(): Promise<void> {
   const newBefore = await newTableCounts();
   const worldA: World = await createWorld('M11SA');
   const worldB: World = await createWorld('M11SB');
-  const app = await buildApp();
+  const app = await buildApp({ env: { ...process.env, ENABLE_API_DOCS: 'true' } }); // the test reads /docs/json: docs are off by default in production (B-7)
   const savedCap = process.env.MAX_DRAFTS_PER_YEAR;
 
   const login = async (world: World): Promise<string> => {
@@ -62,6 +63,7 @@ async function main(): Promise<void> {
   const tokA = await login(worldA);
   const tokB = await login(worldB);
   const call = async (method: 'GET' | 'POST', url: string, token: string | null = tokA, payload?: unknown): Promise<Reply> => {
+    if (method !== 'GET') await resetOperationLimits();
     const t0 = Date.now();
     const res = await app.inject({ method, url, ...(token ? { headers: { cookie: `session_token=${token}`, ...(payload !== undefined ? { 'content-type': 'application/json' } : {}) } } : {}), ...(payload !== undefined ? { payload: payload as never } : {}) });
     return { status: res.statusCode, body: res.json(), ms: Date.now() - t0 };

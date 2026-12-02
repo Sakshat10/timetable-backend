@@ -52,7 +52,7 @@ async function main(): Promise<void> {
   const newBefore = await newTableCounts();
   const worldA: World = await createWorld('M11VA');
   const worldB: World = await createWorld('M11VB');
-  const app = await buildApp();
+  const app = await buildApp({ env: { ...process.env, ENABLE_API_DOCS: 'true' } }); // the test reads /docs/json: docs are off by default in production (B-7)
 
   const login = async (world: World): Promise<string> => {
     const email = `view-${world.code}@test.local`;

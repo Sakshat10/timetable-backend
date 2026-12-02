@@ -66,6 +66,8 @@ export type EnqueueResult =
   | { ok: true; run: RunRecord }
   | { ok: false; reason: 'ALREADY_ACTIVE'; existingRunId: string | null }
   | { ok: false; reason: 'QUEUE_FULL'; active: number; max: number }
+  /** This school already holds `max` QUEUED/RUNNING runs (any academic year). Says nothing about other schools. */
+  | { ok: false; reason: 'SCHOOL_QUEUE_LIMIT'; max: number }
   /** Phase 7F-0: the year already holds `drafts` >= `max` DRAFT versions. */
   | { ok: false; reason: 'DRAFT_LIMIT_REACHED'; drafts: number; max: number }
   /** A lock wait exceeded the lock timeout (a concurrent edit, publish or persist of the same year): retry shortly. */
@@ -97,7 +99,12 @@ export class RunRepository {
    * then the queue-size check, the draft cap check (drafts >= cap refuses), and the insert. "One active run per academic year" is NOT
    * checked here: PostgreSQL's partial unique index decides, and its violation is reported as ALREADY_ACTIVE.
    */
-  async enqueue(input: EnqueueInput, queueMax: number, maxDraftsPerYear: number = DEFAULT_MAX_DRAFTS_PER_YEAR): Promise<EnqueueResult> {
+  async enqueue(
+    input: EnqueueInput,
+    queueMax: number,
+    maxDraftsPerYear: number = DEFAULT_MAX_DRAFTS_PER_YEAR,
+    schoolQueueMax: number = Number.MAX_SAFE_INTEGER
+  ): Promise<EnqueueResult> {
     try {
       return await this.prisma.$transaction(
         async (tx) => {
@@ -106,6 +113,9 @@ export class RunRepository {
           const claim = await claimDraftSlot(tx, input.academicYearId, maxDraftsPerYear, 'ENQUEUE');
           if (!claim.ok) return { ok: false as const, reason: 'DRAFT_LIMIT_REACHED' as const, drafts: claim.slots.drafts, max: maxDraftsPerYear };
           await tx.$executeRaw`SELECT pg_advisory_xact_lock(${ENQUEUE_LOCK_KEY})`;
+          // Per-school cap first (B-1), inside the same advisory lock as the global check, so concurrent requests cannot both slip under either limit.
+          const schoolActive = Number((await tx.$queryRaw<Array<{ n: bigint }>>`SELECT count(*) AS n FROM "timetable_generation_runs" WHERE "schoolId" = ${input.schoolId} AND "status" IN ('QUEUED', 'RUNNING')`)[0]!.n);
+          if (schoolActive >= schoolQueueMax) return { ok: false as const, reason: 'SCHOOL_QUEUE_LIMIT' as const, max: schoolQueueMax };
           const active = Number((await tx.$queryRaw<Array<{ n: bigint }>>`SELECT count(*) AS n FROM "timetable_generation_runs" WHERE "status" IN ('QUEUED', 'RUNNING')`)[0]!.n);
           if (active >= queueMax) return { ok: false as const, reason: 'QUEUE_FULL' as const, active, max: queueMax };
           const run = await tx.timetableGenerationRun.create({

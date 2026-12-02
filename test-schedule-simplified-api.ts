@@ -14,7 +14,7 @@ import { createScheduleConfigSchema, updateScheduleConfigSchema } from './src/mo
 import { validateSchedule, weeklyTeachingCapacity } from './src/modules/schedule-config/schedule-config.service.js';
 import { effectiveSchedule } from './src/modules/schedule-config/schedule-config.effective.js';
 import { adjacency, runThrough } from './src/modules/substitution/substitution.core.js';
-import { captureLogger, createWorld, destroyWorld, fastConfig, prisma, rawPrisma, ScriptedSolver, seedYear, solution, waitTerminal, type World } from './test-fixtures/timetable-generation/runner-test-kit.js';
+import { captureLogger, resetGenerationLimits, createWorld, destroyWorld, fastConfig, prisma, rawPrisma, ScriptedSolver, seedYear, solution, waitTerminal, type World } from './test-fixtures/timetable-generation/runner-test-kit.js';
 
 let pass = 0;
 let fail = 0;
@@ -38,6 +38,7 @@ async function main(): Promise<void> {
   const worlds: World[] = [worldA, worldB];
   interface Reply { status: number; body: Record<string, any> }
   const call = async (method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', url: string, cookie: string | null, payload?: unknown): Promise<Reply> => {
+    if (method === 'POST' && url === '/api/timetable-generations') await resetGenerationLimits();
     const res = await app.inject({ method, url, ...(cookie ? { headers: { cookie: `session_token=${cookie}` } } : {}), ...(payload !== undefined ? { payload: payload as object } : {}) });
     let body: Record<string, any> = {};
     try { body = JSON.parse(res.body); } catch { /* not JSON */ }

@@ -22,7 +22,7 @@ npm run prisma:migrate      # applies migrations to the database in DATABASE_URL
 npm run dev
 ```
 
-The API listens on `http://localhost:4000`. Check `GET /health`; Swagger UI is at `/docs` (OpenAPI JSON at `/docs/json`).
+The API listens on `http://localhost:4000`. Check `GET /health`; Swagger UI is at `/docs` (OpenAPI JSON at `/docs/json`) when `NODE_ENV` is `development` or `test`; in any other environment it is off unless `ENABLE_API_DOCS=true`.
 
 `npm install` runs a `postinstall` step (`prisma skills sync`) that may create local tool folders (`.agents/`, `.cursor/`, ...).
 They are git-ignored and failures are ignored.
@@ -115,7 +115,10 @@ npx tsx test-curriculum-core.ts
 NODE_ENV=production npx tsx test-security-hardening.ts
 ```
 
-Other `test-*-core.ts` files are pure in the same way.
+Other `test-*-core.ts` files are pure in the same way. `npx tsx test-stream-eligibility-core.ts` covers the eligibility rule, the generation normalizer and the feasibility analyzer for stream-level teacher eligibility.
+
+Stream eligibility has two more tests (run with `e2e.sh exec`, disposable database): `test-stream-eligibility-api.ts` (endpoints, validation, school isolation, the rules on manual assignments) and `test-stream-eligibility-generation.ts` (the real solver; stop the e2e backend first).
+A new table such as `teacher_subject_streams` reaches the disposable database with `e2e/dashboard/e2e.sh migrate`; other databases get it from `prisma migrate deploy`.
 
 ### API and database tests
 

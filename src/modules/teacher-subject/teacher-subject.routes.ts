@@ -25,6 +25,21 @@ const teacherSubjectDataSchema = {
         code: { type: 'string' },
       },
     },
+    streamEligibility: {
+      type: 'array',
+      description: 'Only in the list response. The streams this link is eligible for individually (see GET /teacher-subjects/{id}/streams). A grade eligibility covers the whole grade, all its streams included, and is listed by GET /teacher-subjects/{id}/grades.',
+      items: {
+        type: 'object',
+        properties: {
+          streamId: { type: 'string', format: 'uuid' },
+          streamName: { type: 'string' },
+          streamCode: { type: 'string' },
+          gradeId: { type: 'string', format: 'uuid' },
+          gradeName: { type: 'string' },
+          academicYearId: { type: 'string', format: 'uuid' },
+        },
+      },
+    },
     createdAt: { type: 'string', format: 'date-time' },
     updatedAt: { type: 'string', format: 'date-time' },
   },

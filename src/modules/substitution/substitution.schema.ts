@@ -143,7 +143,9 @@ export const cancelCoverSchema = z.object({
 });
 
 export const autoAssignBodySchema = z.object({ allowTemporaryCover: z.boolean().optional() });
-export const autoAssignRangeBodySchema = z.object({ from: dateString.optional(), to: dateString.optional(), allowTemporaryCover: z.boolean().optional() }).refine((v) => !v.from || !v.to || v.to >= v.from, { path: ['to'], message: 'to must not be before from' });
+export const autoAssignRangeBodySchema = z.object({ from: dateString.optional(), to: dateString.optional(), allowTemporaryCover: z.boolean().optional() }).refine((v) => !v.from || !v.to || v.to >= v.from, { path: ['to'], message: 'to must not be before from' })
+  // the same product maximum as an absence: no cover request can exist beyond it, so a wider range only costs CPU
+  .refine((v) => !v.from || !v.to || v.to < v.from || dayCount(v.from, v.to) <= MAX_ABSENCE_DAYS, { path: ['to'], message: `The range can span at most ${MAX_ABSENCE_DAYS} days` });
 export const updateSettingsSchema = z.object({ consecutivePeriodPolicy: z.enum(CONSECUTIVE_POLICIES, { error: 'consecutivePeriodPolicy must be ALLOW, PREFER_AVOID or NEVER_ALLOW' }) });
 export const listEventsQuerySchema = z.object({
   /** Only events strictly after this time (first call). Prefer `cursor` afterwards: events written together share a timestamp. */

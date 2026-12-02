@@ -125,7 +125,7 @@ async function giveWayAutomatic(tx: Db, adminId: string, schoolId: string, ids: 
 // ---------------------------------------------------------------------------
 const coverInclude = {
   timetableVersion: { select: { id: true, versionNumber: true, status: true, academicYearId: true } },
-  section: { select: { id: true, name: true, code: true, gradeId: true } },
+  section: { select: { id: true, name: true, code: true, gradeId: true, streamId: true } },
   subject: { select: { id: true, name: true, code: true } },
   absentTeacher: { select: { id: true, name: true } },
   replacementTeacher: { select: { id: true, name: true } },

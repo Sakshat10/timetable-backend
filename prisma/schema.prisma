@@ -115,6 +115,19 @@ model SchoolSetupToken {
   @@map("school_setup_tokens")
 }
 
+// Shared fixed-window counters of the rate limiter, so a limit holds across several API instances. One row per (limiter, client or school).
+// "key" is "<limiter name>:<keyed hash of the identifier>": no raw IP address, email, school id or token is ever stored. The row is created,
+// incremented and reset by ONE atomic upsert (see src/middleware/rate-limit.store.ts); expired rows are deleted in batches. The CHECK
+// constraints are in the migration SQL (Prisma cannot express them).
+model RateLimitCounter {
+  key       String   @id
+  count     Int
+  expiresAt DateTime @db.Timestamptz(3)
+
+  @@index([expiresAt])
+  @@map("rate_limit_counters")
+}
+
 model AdminSession {
   id           String   @id @default(uuid())
   adminId      String
@@ -179,9 +192,10 @@ model Stream {
   name    String
   code    String
 
-  grade               Grade                @relation(fields: [gradeId], references: [id], onDelete: Cascade)
-  sections            Section[]
-  subjectRequirements SubjectRequirement[]
+  grade                 Grade                  @relation(fields: [gradeId], references: [id], onDelete: Cascade)
+  sections              Section[]
+  subjectRequirements   SubjectRequirement[]
+  teacherSubjectStreams TeacherSubjectStream[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -288,7 +302,8 @@ model TeacherSubject {
   teacher Teacher @relation(fields: [teacherId], references: [id], onDelete: Cascade)
   subject Subject @relation(fields: [subjectId], references: [id], onDelete: Cascade)
 
-  grades TeacherSubjectGrade[]
+  grades  TeacherSubjectGrade[]
+  streams TeacherSubjectStream[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -309,6 +324,26 @@ model TeacherSubjectGrade {
 
   @@unique([teacherSubjectId, gradeId])
   @@map("teacher_subject_grades")
+}
+
+// Stream-level eligibility: the teacher-subject link may teach that subject in this ONE stream of a grade (its sections only). It is independent of
+// teacher_subject_grades, whose meaning is unchanged: a grade row makes the link eligible for the WHOLE grade, every stream included. A stream row is
+// therefore redundant (and refused by the API) where the grade is already covered by a grade row or by gradeScope ALL_GRADES.
+// That the stream belongs to the teacher's school and to a grade of a DRAFT academic year is enforced by the service (a foreign key cannot span the
+// school); the cascades keep the table consistent: deleting the link or the stream deletes its rows.
+model TeacherSubjectStream {
+  id               String @id @default(uuid())
+  teacherSubjectId String
+  streamId         String
+
+  teacherSubject TeacherSubject @relation(fields: [teacherSubjectId], references: [id], onDelete: Cascade)
+  stream         Stream         @relation(fields: [streamId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@unique([teacherSubjectId, streamId])
+  @@index([streamId])
+  @@map("teacher_subject_streams")
 }
 
 enum RequirementScope {

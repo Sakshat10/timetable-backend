@@ -74,3 +74,14 @@ export async function verifyPassword(password: string, storedHash: string): Prom
     });
   });
 }
+
+/**
+ * A valid hash (current iteration count) of a random password nobody knows, computed once when the module loads (so no request pays for creating it). Login verifies against it when
+ * the account does not exist, so "unknown email" costs the same PBKDF2 work as "wrong password" and response time does not reveal
+ * which emails are registered (audit finding B-2).
+ */
+const dummyHash: Promise<string> = hashPassword(crypto.randomBytes(32).toString('hex'));
+
+export async function verifyAgainstDummyHash(password: string): Promise<void> {
+  await verifyPassword(password, await dummyHash);
+}

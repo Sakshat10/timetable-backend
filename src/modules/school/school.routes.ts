@@ -1,7 +1,7 @@
 import { type FastifyInstance } from 'fastify';
 import { schoolController } from './school.controller.js';
 import { authMiddleware } from '../../middleware/auth.middleware.js';
-import { schoolCreationRateLimiter } from '../../middleware/rate-limit.middleware.js';
+import { schoolCreationRateLimiter } from '../../middleware/auth-rate-limits.js';
 import { type CreateSchoolInput, type GetSchoolParams } from './school.schema.js';
 
 export async function schoolRoutes(app: FastifyInstance): Promise<void> {
@@ -11,7 +11,7 @@ export async function schoolRoutes(app: FastifyInstance): Promise<void> {
       tags: ['School'],
       summary: 'Create a new school',
       description:
-        'Create a new school (public endpoint for initial setup, rate-limited to 1 per client per 24 hours). The response carries a ONE-TIME setup token ' +
+        'Create a new school (public endpoint for initial setup, rate-limited to 3 per client per 24 hours). The response carries a ONE-TIME setup token ' +
         'and its expiry: it is the only credential that lets the first admin register (POST /api/admin/register), it is shown here exactly once, and only its ' +
         'hash is stored, so keep it. It is single-use, valid for this school only, and expires (24 hours by default). The school and its token are created in ' +
         'one transaction. If the token expires unused, an operator can issue a new one with the recovery command (npm run setup-token); there is no public way.',

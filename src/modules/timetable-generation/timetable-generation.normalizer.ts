@@ -1,4 +1,5 @@
 import { type SchedulingInput } from '../timetable-feasibility/timetable-feasibility.analyzer.js';
+import { EligibilityIndex } from '../../utils/teacher-eligibility.js';
 import {
   CONTRACT_VERSION,
   DAYS_OF_WEEK,
@@ -192,12 +193,9 @@ export function normalizeProblem(snapshot: GenerationSnapshot, options: Normaliz
   const requirements = new Map(snapshot.requirements.map((r) => [r.id, r]));
   const subjects = new Map(snapshot.subjects.map((s) => [s.id, s]));
   const teachers = new Map(snapshot.teachers.map((t) => [t.id, t]));
-  const eligibility = new Map<string, Set<string>>();
-  const allGradesLinks = new Set<string>();
-  for (const link of snapshot.teacherSubjects) {
-    eligibility.set(`${link.teacherId}|${link.subjectId}`, new Set(link.gradeIds));
-    if (link.allGrades === true) allGradesLinks.add(`${link.teacherId}|${link.subjectId}`);
-  }
+  // The ONE eligibility rule (src/utils/teacher-eligibility.ts): ALL_GRADES, a whole-grade row, or (streamed sections) a row for the section's own stream.
+  const eligibility = new EligibilityIndex(snapshot.teacherSubjects);
+  const streamIdsOfGrade = (gradeId: string): string[] => snapshot.streams.filter((st) => st.gradeId === gradeId).map((st) => st.id);
 
   if (snapshot.assignments.length === 0 && !snapshot.sections.some((section) => snapshot.requirements.some((r) => requirementAppliesToSection(r, section)))) {
     out.add({ code: 'NO_ASSIGNMENTS', message: 'There is nothing to schedule: no section has a subject requirement' });
@@ -284,12 +282,14 @@ export function normalizeProblem(snapshot: GenerationSnapshot, options: Normaliz
     } else if (!teacher.isActive) {
       out.add({ code: 'TEACHER_INACTIVE', message: `Teacher "${teacher.name}" is inactive`, entity: { type: 'TEACHER', id: teacher.id } });
       ok = false;
-    } else if (!allGradesLinks.has(`${teacher.id}|${requirement.subjectId}`) && !eligibility.get(`${teacher.id}|${requirement.subjectId}`)?.has(section.gradeId)) {
+    } else if (!eligibility.covers(teacher.id, requirement.subjectId, section.gradeId, section.streamId ?? null)) {
+      // Worded as a STREAM problem only when the teacher is eligible for other streams of this grade (otherwise the legacy grade message and details are unchanged)
+      const streamProblem = section.streamId != null && eligibility.hasStreamRowIn(teacher.id, requirement.subjectId, streamIdsOfGrade(section.gradeId));
       out.add({
         code: 'TEACHER_NOT_ELIGIBLE',
-        message: `Teacher "${teacher.name}" is not eligible for this subject and grade`,
+        message: streamProblem ? `Teacher "${teacher.name}" is not eligible for this subject in this stream` : `Teacher "${teacher.name}" is not eligible for this subject and grade`,
         entity: { type: 'TEACHER', id: teacher.id },
-        details: { subjectId: requirement.subjectId, gradeId: section.gradeId },
+        details: streamProblem ? { subjectId: requirement.subjectId, gradeId: section.gradeId, streamId: section.streamId } : { subjectId: requirement.subjectId, gradeId: section.gradeId },
       });
       ok = false;
     }
@@ -348,10 +348,10 @@ export function normalizeProblem(snapshot: GenerationSnapshot, options: Normaliz
 
   if (autoUnits.length > 0) {
     const activeTeachers = snapshot.teachers.filter((t) => t.schoolId === snapshot.schoolId && t.isActive).map((t) => t.id).sort(compare);
-    const candidatesFor = (subjectId: string, gradeId: string): string[] =>
-      activeTeachers.filter((id) => allGradesLinks.has(`${id}|${subjectId}`) || (eligibility.get(`${id}|${subjectId}`)?.has(gradeId) ?? false));
+    const candidatesFor = (subjectId: string, section: { gradeId: string; streamId?: string | null }): string[] =>
+      activeTeachers.filter((id) => eligibility.covers(id, subjectId, section.gradeId, section.streamId ?? null));
     const allocation = allocateTeachers({
-      units: autoUnits.map((u) => ({ key: u.key, periods: u.requirement.periodsPerWeek, candidates: candidatesFor(u.requirement.subjectId, u.section.gradeId) })),
+      units: autoUnits.map((u) => ({ key: u.key, periods: u.requirement.periodsPerWeek, candidates: candidatesFor(u.requirement.subjectId, u.section) })),
       teacherCapacity,
       fixedLoad: teacherLoad,
     });
@@ -367,11 +367,15 @@ export function normalizeProblem(snapshot: GenerationSnapshot, options: Normaliz
     };
     for (const [requirementId, list] of groupByRequirement(allocation.noCandidates)) {
       const requirement = list[0]!.requirement;
+      // stream-level wording only when stream eligibility is in use at all and the requirement belongs to a stream (otherwise the legacy message and details are unchanged)
+      const streamLevel = eligibility.usesStreams && requirement.streamId != null;
       out.add({
         code: 'NO_ELIGIBLE_TEACHER',
-        message: `${list.length} section(s) have no explicit teacher and no active teacher is eligible for this subject and grade`,
+        message: streamLevel
+          ? `${list.length} section(s) have no explicit teacher and no active teacher is eligible for this subject in this stream`
+          : `${list.length} section(s) have no explicit teacher and no active teacher is eligible for this subject and grade`,
         entity: { type: 'REQUIREMENT', id: requirementId },
-        details: { subjectId: requirement.subjectId, gradeId: requirement.gradeId, sectionIds: list.map((u) => u.section.id).slice(0, 20), count: list.length },
+        details: { subjectId: requirement.subjectId, gradeId: requirement.gradeId, ...(streamLevel ? { streamId: requirement.streamId } : {}), sectionIds: list.map((u) => u.section.id).slice(0, 20), count: list.length },
       });
     }
     for (const [requirementId, list] of groupByRequirement(allocation.unplaceable)) {

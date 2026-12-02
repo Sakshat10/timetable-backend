@@ -31,6 +31,7 @@ section('1. Runner configuration (pure)');
   check('defaults on 8 CPUs / 16 GiB: workers 4, concurrency min(2, floor(8/4)) = 2', d.config.workers === 4 && d.config.concurrency === 2 && d.warnings.length === 0);
   check('the approved queue / lease / heartbeat / tick / attempt defaults', d.config.queueMax === 10 && d.config.queueTtlMinutes === 30 && d.config.leaseSeconds === 90 && d.config.heartbeatSeconds === 20 && d.config.tickSeconds === 15 && d.config.maxAttempts === 2);
   check('the default settings object is frozen', Object.isFrozen(DEFAULT_RUNNER_SETTINGS));
+  check('B-1: the per-school queue limit defaults to 2, is overridable with SOLVER_SCHOOL_QUEUE_MAX, and bad values are rejected', d.config.schoolQueueMax === 2 && cfg({ SOLVER_SCHOOL_QUEUE_MAX: '5' }).config.schoolQueueMax === 5 && throws(() => cfg({ SOLVER_SCHOOL_QUEUE_MAX: '0' })) && throws(() => cfg({ SOLVER_SCHOOL_QUEUE_MAX: 'two' })));
   check('4 CPUs: workers 4, concurrency 1', cfg({}, 4).config.concurrency === 1 && cfg({}, 4).config.workers === 4);
   check('2 CPUs: workers are limited by the CPU count (2) with a warning, concurrency 1', (() => { const r = cfg({}, 2); return r.config.workers === 2 && r.config.concurrency === 1 && r.warnings.some((w) => w.includes('SOLVER_WORKERS')); })());
   check('1 CPU: workers 1, concurrency 1', cfg({}, 1).config.workers === 1 && cfg({}, 1).config.concurrency === 1);
@@ -87,6 +88,22 @@ async function main(): Promise<void> {
       await prisma.$executeRaw`UPDATE "timetable_generation_runs" SET "status" = 'FAILED'::"TimetableRunStatus", "failureCode" = 'NOT_READY', "finishedAt" = now() WHERE "status" IN ('QUEUED','RUNNING')`;
       check('finished runs no longer count against the queue limit', (await repo.activeCount()) === 0);
       check('after the queue drains, a new request is accepted again', (await enqueueFor(world, y1)).ok);
+      await prisma.$executeRaw`UPDATE "timetable_generation_runs" SET "status" = 'FAILED'::"TimetableRunStatus", "failureCode" = 'NOT_READY', "finishedAt" = now() WHERE "status" IN ('QUEUED','RUNNING')`;
+
+      // B-1: the per-school limit, decided inside the same lock, so simultaneous requests cannot slip past it
+      const sy = await Promise.all([1, 2, 3, 4, 5, 6].map((i) => mkYear(`sch${i}`)));
+      const sres = await Promise.all(sy.map((y) => enqueueFor(world, y, { schoolQueueMax: 2 })));
+      const sOk = sres.filter((r) => r.ok).length;
+      const sRefused = sres.filter((r) => !r.ok && r.reason === 'SCHOOL_QUEUE_LIMIT').length;
+      check('6 simultaneous requests from ONE school with a school limit of 2: exactly 2 accepted, 4 refused SCHOOL_QUEUE_LIMIT', sOk === 2 && sRefused === 4, `ok=${sOk} refused=${sRefused}`);
+      const sRef = sres.find((r) => !r.ok && r.reason === 'SCHOOL_QUEUE_LIMIT');
+      check('SCHOOL_QUEUE_LIMIT reports only the limit (no queue size, no other school)', !!sRef && !sRef.ok && sRef.reason === 'SCHOOL_QUEUE_LIMIT' && sRef.max === 2 && Object.keys(sRef).sort().join() === 'max,ok,reason');
+      const firstOk = sres.find((r) => r.ok);
+      if (firstOk && firstOk.ok) await prisma.$executeRaw`UPDATE "timetable_generation_runs" SET "status" = 'FAILED'::"TimetableRunStatus", "failureCode" = 'NOT_READY', "finishedAt" = now() WHERE "id" = ${firstOk.run.id}`;
+      const refusedYear = sy[sres.findIndex((r) => !r.ok)]!;
+      check('a finished run frees a slot for the school', (await enqueueFor(world, refusedYear, { schoolQueueMax: 2 })).ok);
+      const globalLimited = await enqueueFor(world, sy[sres.findIndex((r, i) => !r.ok && i !== sy.indexOf(refusedYear))]!, { queueMax: 1, schoolQueueMax: 10 });
+      check('the global limit still applies when the school limit is not reached (QUEUE_FULL)', !globalLimited.ok && globalLimited.reason === 'QUEUE_FULL');
       await prisma.$executeRaw`UPDATE "timetable_generation_runs" SET "status" = 'FAILED'::"TimetableRunStatus", "failureCode" = 'NOT_READY', "finishedAt" = now() WHERE "status" IN ('QUEUED','RUNNING')`;
     }
 

@@ -2,6 +2,7 @@ import { type AcademicYear, type AcademicYearStatus } from '@prisma/client';
 import prisma from '../../config/database.js';
 import { type CreateAcademicYearInput, type UpdateAcademicYearInput } from './academic-year.schema.js';
 import { AppError } from '../../utils/errors.js';
+import { MAX_LIST_ROWS } from '../../utils/list-bounds.js';
 
 export class AcademicYearService {
   /**
@@ -63,7 +64,8 @@ export class AcademicYearService {
   async getAcademicYears(schoolId: string): Promise<AcademicYear[]> {
     const academicYears = await prisma.academicYear.findMany({
       where: { schoolId },
-      orderBy: { startDate: 'desc' },
+      orderBy: [{ startDate: 'desc' }, { id: 'asc' }],
+      take: MAX_LIST_ROWS,
     });
 
     return academicYears;
@@ -153,16 +155,16 @@ export class AcademicYearService {
       }
     }
 
-    // Handle status update with lifecycle validation
-    if (data.status !== undefined && data.status !== academicYear.status) {
-      this.validateStatusTransition(academicYear.status, data.status, requestingSchoolId);
-      updateData.status = data.status;
-    }
-
-    // Update academic year
-    const updatedAcademicYear = await prisma.academicYear.update({
-      where: { id },
-      data: updateData,
+    // The status transition is decided on the row LOCKED in a transaction, not on the copy read above: two concurrent requests used to both pass the check
+    // on the same old status, and a slow one could then write ACTIVE over a year another request had already completed (reopening a COMPLETED year).
+    const updatedAcademicYear = await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "academic_years" WHERE "id" = ${id} AND "schoolId" = ${requestingSchoolId} FOR UPDATE`;
+      const current = await tx.academicYear.findUniqueOrThrow({ where: { id } });
+      if (data.status !== undefined && data.status !== current.status) {
+        this.validateStatusTransition(current.status, data.status, requestingSchoolId);
+        updateData.status = data.status;
+      }
+      return tx.academicYear.update({ where: { id }, data: updateData });
     });
 
     return updatedAcademicYear;

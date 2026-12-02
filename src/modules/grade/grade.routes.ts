@@ -1,5 +1,6 @@
 import { type FastifyInstance } from 'fastify';
 import { gradeController } from './grade.controller.js';
+import { bulkWriteLimiter } from '../../middleware/operation-limits.js';
 import { authMiddleware } from '../../middleware/auth.middleware.js';
 import { type CreateGradeInput, type GetGradeParams, type GetGradesQuery, type UpdateGradeInput } from './grade.schema.js';
 
@@ -74,7 +75,8 @@ export async function gradeRoutes(app: FastifyInstance): Promise<void> {
         409: { description: 'Grade name or display order already exists (row-specific); nothing created', ...bulkErrorSchema },
       },
     },
-    preHandler: authMiddleware,
+    preHandler: [authMiddleware, bulkWriteLimiter.preHandler],
+    onResponse: bulkWriteLimiter.onResponse,
     handler: gradeController.createGradeStructure.bind(gradeController),
   });
 
@@ -103,6 +105,7 @@ export async function gradeRoutes(app: FastifyInstance): Promise<void> {
           displayOrder: {
             type: 'integer',
             minimum: 1,
+            maximum: 2147483647,
             description: 'Display order (positive integer, must be unique within academic year)',
           },
         },
@@ -333,6 +336,7 @@ export async function gradeRoutes(app: FastifyInstance): Promise<void> {
           displayOrder: {
             type: 'integer',
             minimum: 1,
+            maximum: 2147483647,
             description: 'Display order (positive integer)',
           },
         },

@@ -3,7 +3,7 @@ import prisma from '../../config/database.js';
 import { type RegisterAdminInput, type LoginAdminInput, type CreateAdminInput } from './admin.schema.js';
 import { hashSetupToken } from '../school/setup-token.js';
 import { AppError } from '../../utils/errors.js';
-import { hashPassword, verifyPassword } from '../../utils/password.js';
+import { hashPassword, verifyAgainstDummyHash, verifyPassword } from '../../utils/password.js';
 import { generateSessionToken, hashSessionToken } from '../../utils/crypto.js';
 
 const SESSION_DURATION_DAYS = 7;
@@ -11,6 +11,9 @@ const SESSION_COOKIE_NAME = 'session_token';
 
 /** The same answer for every reason a setup token is refused (unknown school, wrong token, expired, already used): nothing is revealed about which. */
 const invalidSetupToken = (): AppError => new AppError(401, 'Invalid or expired setup token');
+
+/** A session's lastUsedAt is written at most this often. */
+export const LAST_USED_WRITE_INTERVAL_MS = 60_000;
 
 export class AdminService {
   constructor(private readonly db: PrismaClient = prisma) {}
@@ -88,6 +91,8 @@ export class AdminService {
 
     // Generic error message for security
     if (!admin) {
+      // Same PBKDF2 cost as a real check, so the response time does not reveal that the email is unknown (B-2).
+      await verifyAgainstDummyHash(data.password);
       throw new AppError(401, 'Invalid email or password');
     }
 
@@ -146,18 +151,26 @@ export class AdminService {
 
     // Check if session is expired
     if (session.expiresAt < new Date()) {
-      // Delete expired session
-      await this.db.adminSession.delete({
+      // deleteMany: a concurrent logout may already have removed the row, which is not an error (delete would throw P2025 -> 500)
+      await this.db.adminSession.deleteMany({
         where: { id: session.id },
       });
       return null;
     }
 
-    // Update last used timestamp
-    await this.db.adminSession.update({
-      where: { id: session.id },
-      data: { lastUsedAt: new Date() },
-    });
+    // Update last used timestamp, at most once per LAST_USED_WRITE_INTERVAL_MS per session: without this every authenticated request (a page load makes
+    // dozens) was also a database WRITE, multiplying load for no benefit (lastUsedAt is informational; nothing reads it for expiry).
+    // updateMany: if the session was deleted since the lookup (logout in another request), nothing is updated and the session is treated as invalid
+    // instead of failing with P2025. Inside the interval the lookup alone is the verdict (the same window a logout racing the lookup always had).
+    if (Date.now() - session.lastUsedAt.getTime() >= LAST_USED_WRITE_INTERVAL_MS) {
+      const touched = await this.db.adminSession.updateMany({
+        where: { id: session.id },
+        data: { lastUsedAt: new Date() },
+      });
+      if (touched.count === 0) {
+        return null;
+      }
+    }
 
     // Return admin without passwordHash
     const { passwordHash: _, ...adminWithoutPassword } = session.admin;

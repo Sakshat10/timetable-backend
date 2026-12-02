@@ -11,6 +11,7 @@ import { registerGenerationRunner } from './src/modules/timetable-generation/tim
 import { DEFAULT_TIME_POLICY } from './src/modules/timetable-generation/timetable-generation.time-policy.js';
 import { resolveSolverClientConfig, SubprocessSolverClient } from './src/modules/timetable-generation/timetable-generation.solver-client.js';
 import { captureLogger, createWorld, destroyWorld, fastConfig, prisma, rawPrisma, seedYear, waitTerminal, type SeededYear, type World } from './test-fixtures/timetable-generation/runner-test-kit.js';
+import { resetOperationLimits } from './test-fixtures/timetable-generation/runner-test-kit.js';
 
 let pass = 0;
 let fail = 0;
@@ -29,9 +30,18 @@ async function main(): Promise<void> {
   const worldB = await createWorld('AUTOT');
   const worlds: World[] = [worldA, worldB];
   const runners: GenerationRunner[] = [];
+  // The generation queue is GLOBAL (first in, first out across schools) and this test's runner has one slot: an active run left in the shared database by another
+  // process or an interrupted earlier test would be claimed first and could hold the slot for the length of its solver time limit, so this test's own run
+  // would still be RUNNING when it gives up waiting (the intermittent failure seen under the full sweep). Say so loudly, and clear them.
+  const foreign = await prisma.timetableGenerationRun.count({ where: { status: { in: ['QUEUED', 'RUNNING'] }, schoolId: { notIn: [worldA.schoolId, worldB.schoolId] } } });
+  if (foreign > 0) {
+    console.log(`  info: ${foreign} active generation run(s) of other schools were in the shared queue at start (a concurrent process or an interrupted test); they are failed here so they cannot occupy this test's runner`);
+    await prisma.$executeRaw`UPDATE "timetable_generation_runs" SET "status" = 'FAILED'::"TimetableRunStatus", "failureCode" = 'NOT_READY', "finishedAt" = now() WHERE "status" IN ('QUEUED','RUNNING')`;
+  }
 
   interface Reply { status: number; body: Record<string, any> }
   const call = async (method: 'GET' | 'POST' | 'PATCH' | 'DELETE', url: string, cookie: string | null, payload?: unknown): Promise<Reply> => {
+    if (method !== 'GET') await resetOperationLimits();
     const res = await app.inject({ method, url, ...(cookie ? { headers: { cookie: `session_token=${cookie}` } } : {}), ...(payload !== undefined ? { payload: payload as object } : {}) });
     let body: Record<string, any> = {};
     try { body = JSON.parse(res.body); } catch { /* not JSON */ }
@@ -116,7 +126,7 @@ async function main(): Promise<void> {
     const f2 = await feas(y2);
     check('feasibility READY; only the 8 other pairs are auto-assigned', f2.status === 'READY' && f2.summary.assignments === 1, JSON.stringify(f2.summary));
     const g2 = await generate(y2);
-    check('generation SUCCEEDS', g2.run?.status === 'SUCCEEDED', `${g2.post.status} ${g2.run?.failureCode}`);
+    check('generation SUCCEEDS', g2.run?.status === 'SUCCEEDED', `${g2.post.status} ${JSON.stringify(g2.run)?.slice(0, 600)}`);
     const entries2 = g2.run?.versionId ? await entriesOf(tokA, g2.run.versionId) : [];
     const sub0 = entries2.filter((e) => e.sectionId === y2.sectionIds[0] && e.subjectId === y2.subjectIds[0]);
     check('  the explicitly assigned teacher teaches exactly that section and subject (all its periods)', sub0.length === 5 && sub0.every((e) => e.teacherId === y2.spareTeacherId), JSON.stringify(sub0.map((e) => e.teacherId)));

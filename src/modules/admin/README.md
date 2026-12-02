@@ -263,7 +263,7 @@ model AdminSession {
 ## Bootstrap Strategy
 
 ### School creation and the setup token
-- **POST /api/schools** stays public (rate-limited to 1 school per client per 24 hours).
+- **POST /api/schools** stays public (rate-limited to 3 schools per client per 24 hours).
 - The school and its **setup token** are created in **one transaction**. The response contains `setupToken` and `setupTokenExpiresAt`
   **once**; only the token's SHA-256 hash is stored (table `school_setup_tokens`), so it cannot be shown again.
 - The token is 256 random bits, valid for **this school only**, **single-use** and expires (default **24 hours**, `SETUP_TOKEN_TTL_HOURS`,
@@ -468,7 +468,7 @@ TRUST_PROXY=false            # Trusted proxies for request.ip and the rate limit
   default is used and a warning is logged). The value is never logged.
 - **`TRUST_PROXY`**: default `false` (X-Forwarded-For is ignored). Behind a reverse proxy set a hop count (`1`..`10`) or the proxy
   addresses/CIDR ranges; "trust everyone" (`true`, `*`, any `/0`) is refused at startup.
-- **Rate limits** (`auth` 5 per 15 min, `registration` 3 per hour, `school-creation` 1 per 24 h) have **separate counters per limiter and
+- **Rate limits** (`auth` 5 per 15 min, `registration` 3 per hour, `school-creation` 3 per 24 h) have **separate counters per limiter and
   per client** (IPv6 clients are limited as their /64). Counters are **in memory of one process**: run one instance, or also enforce the
   limits at the proxy.
 

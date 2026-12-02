@@ -21,6 +21,7 @@ import { teacherRoutes } from './modules/teacher/teacher.routes.js';
 import { teacherSubjectRoutes } from './modules/teacher-subject/teacher-subject.routes.js';
 import { teacherSubjectGradeRoutes } from './modules/teacher-subject-grade/teacher-subject-grade.routes.js';
 import { teacherSubjectStreamRoutes } from './modules/teacher-subject-stream/teacher-subject-stream.routes.js';
+import { teacherWorkloadRoutes } from './modules/teacher-workload/teacher-workload.routes.js';
 import { subjectRequirementRoutes } from './modules/subject-requirement/subject-requirement.routes.js';
 import { sectionSubjectTeacherRoutes } from './modules/section-subject-teacher/section-subject-teacher.routes.js';
 import { scheduleConfigRoutes } from './modules/schedule-config/schedule-config.routes.js';
@@ -136,6 +137,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   await app.register(teacherSubjectRoutes, { prefix: '/api' });
   await app.register(teacherSubjectGradeRoutes, { prefix: '/api' });
   await app.register(teacherSubjectStreamRoutes, { prefix: '/api' });
+  await app.register(teacherWorkloadRoutes, { prefix: '/api' });
   await app.register(subjectRequirementRoutes, { prefix: '/api' });
   await app.register(sectionSubjectTeacherRoutes, { prefix: '/api' });
   await app.register(scheduleConfigRoutes, { prefix: '/api' });

@@ -129,6 +129,14 @@ async function lockDependencies(tx: Prisma.TransactionClient, run: PersistParams
     JOIN "grades" g ON g."id" = tsg."gradeId"
     WHERE ts."teacherId" = ANY(${teacherIds}) AND ts."subjectId" = ANY(${subjectIds}) AND g."academicYearId" = ${year}
     ORDER BY tsg."id" FOR SHARE OF tsg`;
+  // stream-level eligibility rows too (an eligibility writer waits until this commit, like a grade eligibility writer)
+  await tx.$queryRaw`
+    SELECT tss."id" FROM "teacher_subject_streams" tss
+    JOIN "teacher_subjects" ts ON ts."id" = tss."teacherSubjectId"
+    JOIN "streams" st ON st."id" = tss."streamId"
+    JOIN "grades" g ON g."id" = st."gradeId"
+    WHERE ts."teacherId" = ANY(${teacherIds}) AND ts."subjectId" = ANY(${subjectIds}) AND g."academicYearId" = ${year}
+    ORDER BY tss."id" FOR SHARE OF tss`;
   await tx.$queryRaw`SELECT "id" FROM "section_subject_teachers" WHERE "id" = ANY(${assignmentIds}) ORDER BY "id" FOR SHARE`;
   await tx.$queryRaw`SELECT "id" FROM "subject_requirements" WHERE "id" = ANY(${requirementIds}) ORDER BY "id" FOR SHARE`;
 }

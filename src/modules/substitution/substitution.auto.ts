@@ -10,7 +10,7 @@
 // ---------------------------------------------------------------------------
 import { Prisma } from '@prisma/client';
 import prisma from '../../config/database.js';
-import { allocateDay, UNFILLED_MESSAGES, type AllocCover, type AllocTeacher, type AllocWorld, type AssignedDecision, type UnfilledCode, type UnfilledDecision } from './substitution.allocator.js';
+import { allocateDay, eligibilityKey, UNFILLED_MESSAGES, type AllocCover, type AllocTeacher, type AllocWorld, type AssignedDecision, type UnfilledCode, type UnfilledDecision } from './substitution.allocator.js';
 import { absenceCoversSlot, adjacency, dateToString, DEFAULT_CONSECUTIVE_POLICY, isBlockedByPolicy, MAX_PERIOD, TIER_KEYS, tierOf, type ConsecutivePolicy, type SubjectBasis } from './substitution.core.js';
 import { evaluateTeachers, gradeEligibleTeachers, scoreValid, workloadFacts } from './substitution.evaluate.js';
 import { syncSchool } from './substitution.sync.js';
@@ -53,7 +53,7 @@ export interface AutoRunResult {
 
 interface TargetCover {
   id: string; schoolId: string; date: Date; dayOfWeek: string; periodNumber: number; timetableVersionId: string; subjectId: string; sectionId: string; absentTeacherId: string; attentionCode: string | null;
-  section: { gradeId: string }; timetableVersion: { academicYearId: string };
+  section: { gradeId: string; streamId: string | null }; timetableVersion: { academicYearId: string };
 }
 
 /** Load the day (all teachers of the school with their facts) for the given covers of ONE date and version. */
@@ -74,9 +74,9 @@ async function loadWorld(db: Db, schoolId: string, date: string, versionId: stri
   const ids = teachers.map((t) => t.id);
   const [load, ...eligibleSets] = await Promise.all([
     workloadFacts(db, schoolId, versionId, date, ids, null),
-    ...[...new Set(covers.map((c) => `${c.subjectId}|${c.section.gradeId}`))].map(async (key) => {
-      const [subjectId, gradeId] = key.split('|') as [string, string];
-      return { key, set: await gradeEligibleTeachers(db, subjectId, gradeId, ids) };
+    ...[...new Set(covers.map((c) => eligibilityKey(c.subjectId, c.section.gradeId, c.section.streamId)))].map(async (key) => {
+      const [subjectId, gradeId, streamId] = key.split('|') as [string, string, string | undefined];
+      return { key, set: await gradeEligibleTeachers(db, subjectId, gradeId, ids, streamId ?? null) };
     }),
   ]) as [Awaited<ReturnType<typeof workloadFacts>>, ...Array<{ key: string; set: Set<string> }>];
 
@@ -121,7 +121,7 @@ async function persistAssign(tx: Db, admin: AutoAdmin, d: AssignedDecision, date
   const teacherRows = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "teachers" WHERE "id" = ${d.option.teacherId} AND "schoolId" = ${admin.schoolId} FOR SHARE SKIP LOCKED`;
   if (!teacherRows[0]) return 'CONFLICT';
 
-  const cover = await tx.coverRequest.findUniqueOrThrow({ where: { id: d.coverId }, include: { section: { select: { gradeId: true } }, timetableVersion: { select: { academicYearId: true } } } });
+  const cover = await tx.coverRequest.findUniqueOrThrow({ where: { id: d.coverId }, include: { section: { select: { gradeId: true, streamId: true } }, timetableVersion: { select: { academicYearId: true } } } });
   const verdict = (await evaluateTeachers(tx, cover)).find((v) => v.teacher.id === d.option.teacherId);
   if (!verdict || verdict.reason !== null) return 'CONFLICT';
   const score = (await scoreValid(tx, cover, [d.option.teacherId])).get(d.option.teacherId)!;
@@ -220,7 +220,7 @@ export async function autoAllocate(admin: AutoAdmin, scope: AutoScope, options: 
         const policy = (await tx.school.findUnique({ where: { id: admin.schoolId }, select: { consecutivePeriodPolicy: true } }))?.consecutivePeriodPolicy ?? DEFAULT_CONSECUTIVE_POLICY;
         const covers = await tx.coverRequest.findMany({
           where: { id: { in: pending }, status: 'OPEN', timetableVersion: { status: 'PUBLISHED' }, schoolId: admin.schoolId },
-          select: { id: true, schoolId: true, date: true, dayOfWeek: true, periodNumber: true, timetableVersionId: true, subjectId: true, sectionId: true, absentTeacherId: true, attentionCode: true, section: { select: { gradeId: true } }, timetableVersion: { select: { academicYearId: true } } },
+          select: { id: true, schoolId: true, date: true, dayOfWeek: true, periodNumber: true, timetableVersionId: true, subjectId: true, sectionId: true, absentTeacherId: true, attentionCode: true, section: { select: { gradeId: true, streamId: true } }, timetableVersion: { select: { academicYearId: true } } },
         });
         // requests no longer open (assigned/cancelled/obsolete meanwhile) are simply left alone: they are not in `covers`
         if (round === 1) result.considered += covers.length;
@@ -228,7 +228,7 @@ export async function autoAllocate(admin: AutoAdmin, scope: AutoScope, options: 
         for (const c of covers) groups.set(c.timetableVersionId, [...(groups.get(c.timetableVersionId) ?? []), c]);
         for (const [versionId, group] of groups) {
           const world = await loadWorld(tx, admin.schoolId, date, versionId, group[0]!.timetableVersion.academicYearId, group, allowTemporaryCover, policy);
-          const allocCovers: AllocCover[] = group.map((c) => ({ id: c.id, sectionId: c.sectionId, period: c.periodNumber, subjectId: c.subjectId, gradeId: c.section.gradeId, absentTeacherId: c.absentTeacherId, yearId: c.timetableVersion.academicYearId }));
+          const allocCovers: AllocCover[] = group.map((c) => ({ id: c.id, sectionId: c.sectionId, period: c.periodNumber, subjectId: c.subjectId, gradeId: c.section.gradeId, streamId: c.section.streamId, absentTeacherId: c.absentTeacherId, yearId: c.timetableVersion.academicYearId }));
           const prev = new Map(group.map((c) => [c.id, c.attentionCode]));
           for (const d of allocateDay(world, allocCovers)) {
             const outcome = d.kind === 'ASSIGN' ? await persistAssign(tx, admin, d, date, policy) : await persistUnfilled(tx, admin, d, prev.get(d.coverId) ?? null);

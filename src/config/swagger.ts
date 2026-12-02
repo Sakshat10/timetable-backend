@@ -48,6 +48,7 @@ export async function registerSwagger(app: FastifyInstance, settings: Record<str
         { name: 'Teacher', description: 'Teacher management endpoints (school-level teacher masters)' },
         { name: 'Teacher Subject', description: 'Teacher to subject association endpoints' },
         { name: 'Teacher Subject Grade', description: 'Teacher subject grade eligibility endpoints (academic-year specific)' },
+        { name: 'Teacher Subject Stream', description: 'Teacher subject stream eligibility endpoints (one stream of a grade; a grade eligibility covers all its streams)' },
         { name: 'Subject Requirement', description: 'Weekly period requirements per grade or stream and subject (academic-year specific)' },
         { name: 'Section Subject Teacher', description: 'Which teacher teaches which subject to which section (academic-year specific, configuration only)' },
         { name: 'Schedule Config', description: 'The standard weekly time grid per academic year: working days, periods and timing events' },

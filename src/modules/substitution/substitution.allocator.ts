@@ -22,7 +22,12 @@ export const UNFILLED_MESSAGES: Record<UnfilledCode, string> = {
   CONSECUTIVE_PERIODS_NOT_ALLOWED: 'The only free teachers would end with four or more consecutive teaching periods, which the school\'s policy (NEVER_ALLOW) does not allow',
 };
 
-export interface AllocCover { id: string; sectionId: string; period: number; subjectId: string; gradeId: string; absentTeacherId: string; yearId: string }
+/** The key of a (subject, grade, stream) in AllocTeacher.gradeEligible. An unstreamed grade keeps the original `subject|grade` form. */
+export function eligibilityKey(subjectId: string, gradeId: string, streamId: string | null): string {
+  return streamId === null ? `${subjectId}|${gradeId}` : `${subjectId}|${gradeId}|${streamId}`;
+}
+
+export interface AllocCover { id: string; sectionId: string; period: number; subjectId: string; gradeId: string; /** the section's stream (null: unstreamed grade) */ streamId?: string | null; absentTeacherId: string; yearId: string }
 
 export interface AllocTeacher {
   id: string;
@@ -39,7 +44,7 @@ export interface AllocTeacher {
   weeklyLoad: number;
   recentCovers: number;
   basisBySubject: ReadonlyMap<string, SubjectBasis>;
-  /** `${subjectId}|${gradeId}` pairs the teacher is linked and grade-eligible for. */
+  /** `${subjectId}|${gradeId}` (unstreamed grade) or `${subjectId}|${gradeId}|${streamId}` (streamed section) the teacher is linked and eligible for: a whole-grade eligibility covers every stream, a stream eligibility only its stream. See eligibilityKey. */
   gradeEligible: ReadonlySet<string>;
 }
 
@@ -102,7 +107,7 @@ function evaluate(world: AllocWorld, cover: AllocCover, ignoreReserved: Readonly
     const run = runThrough(teaching, cover.period, continues);
     if (isBlockedByPolicy(policy, run.length)) { excludedCounts.CONSECUTIVE_NOT_ALLOWED = (excludedCounts.CONSECUTIVE_NOT_ALLOWED ?? 0) + 1; continue; }
     const basis = t.basisBySubject.get(cover.subjectId) ?? null;
-    all.push({ teacherId: t.id, name: t.name, tier: tierOf(basis !== null, run.length, policy), basis, gradeEligible: t.gradeEligible.has(`${cover.subjectId}|${cover.gradeId}`), weeklyLoad: t.weeklyLoad, coverLoad: t.coveringPeriods.size, runLength: run.length, runFrom: run.from, runTo: run.to, recentCovers: t.recentCovers });
+    all.push({ teacherId: t.id, name: t.name, tier: tierOf(basis !== null, run.length, policy), basis, gradeEligible: t.gradeEligible.has(eligibilityKey(cover.subjectId, cover.gradeId, cover.streamId ?? null)), weeklyLoad: t.weeklyLoad, coverLoad: t.coveringPeriods.size, runLength: run.length, runFrom: run.from, runTo: run.to, recentCovers: t.recentCovers });
   }
   const ranked = [...all].sort((a, b) => compareRanked({ ...a, id: a.teacherId }, { ...b, id: b.teacherId }));
   const usable = ranked.filter((o) => world.allowTemporaryCover || o.basis !== null);

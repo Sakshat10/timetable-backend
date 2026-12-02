@@ -22,6 +22,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added - Stream-level teacher eligibility (migration 20261201090000_add_teacher_subject_streams)
+- New table `teacher_subject_streams` (`teacherSubjectId`, `streamId`; unique together; cascade with the link and the stream). **Additive only**: `teacher_subject_grades` and every existing row are untouched, and a grade row still means the whole grade, every stream included.
+- New endpoints: `GET|POST|PUT /api/teacher-subjects/:teacherSubjectId/streams`, `DELETE .../streams/:streamId`, and `GET .../eligibility` (gradeScope + whole grades + streams in one answer). `GET /api/teachers/:id/subjects` gains `streamEligibility` (additive).
+- Rules enforced by the backend everywhere: manual assignments (POST/PATCH `/api/section-subject-teachers`), readiness, generation (automatic allocation and pinned assignments), publishing/validation, and the substitution ranking. A Commerce-only teacher is never given a Science section.
+- A stream row is refused (409) where the grade is already covered (grade row or ALL_GRADES); adding a grade row removes that grade's now-redundant stream rows. Removing eligibility that assignments depend on is 409; deleting a stream that still has stream eligibility entries is refused. `gradeScope` narrowing and grade-row deletion take stream coverage into account.
+- Feasibility: in a grade where stream eligibility is in use the demand is checked per stream (`breakdown.subjectGroups` rows gain `streamId`/`streamName`; `NO_ELIGIBLE_TEACHER` and `ASSIGNED_TEACHER_NOT_ELIGIBLE` name the stream, reason `NOT_ELIGIBLE_FOR_STREAM`). Data without stream eligibility is reported exactly as before.
+
 ### Changed - Simplified school schedule: no clock times (migration 20261117090000_add_schedule_break_after_period)
 - The schedule is now **working days + teaching periods per day + exactly one break** (`breakAfterPeriod`, `1 … periodsPerDay − 1`). `POST/PATCH /api/schedule-configs` no longer accept `periods` or `timingEvents` (400, clear message); `periodsPerDay` is 2–12. Responses add `breakAfterPeriod`, `weeklyTeachingCapacity`, `legacy`, and keep `periods` / `timingEvents` / `timeline` with `null` / empty times.
 - Timetable generation, feasibility, staleness, publish checks and substitution period indexing read period numbers and the break position through one helper (`effectiveSchedule`); the break is not a teaching period. No scheduling code reads a clock time.

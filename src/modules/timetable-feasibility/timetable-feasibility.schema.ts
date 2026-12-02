@@ -124,6 +124,9 @@ export interface TeacherBreakdownRow {
 export interface SubjectGroupBreakdownRow {
   gradeId: string;
   gradeName: string;
+  /** Present only for a grade where stream-level teacher eligibility is in use: the row is then for ONE stream of the grade. */
+  streamId?: string;
+  streamName?: string;
   subjectId: string;
   subjectName: string;
   sectionCount: number;

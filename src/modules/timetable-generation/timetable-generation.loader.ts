@@ -62,7 +62,7 @@ export async function readGenerationSnapshot(tx: Client, schoolId: string, acade
   const schoolTeachers = await tx.teacher.findMany({ where: { schoolId }, select: { id: true, schoolId: true, name: true, isActive: true } });
   const teacherSubjects = await tx.teacherSubject.findMany({
     where: { teacher: { schoolId }, subject: usedByYear },
-    select: { teacherId: true, subjectId: true, gradeScope: true, grades: { where: { grade: inYear }, select: { gradeId: true } } },
+    select: { teacherId: true, subjectId: true, gradeScope: true, grades: { where: { grade: inYear }, select: { gradeId: true } }, streams: { where: { stream: { grade: inYear } }, select: { streamId: true } } },
   });
 
   const teachers = new Map(schoolTeachers.map((t) => [t.id, t]));
@@ -79,7 +79,7 @@ export async function readGenerationSnapshot(tx: Client, schoolId: string, acade
     requirements: requirements.map((r) => ({ id: r.id, gradeId: r.gradeId, streamId: r.streamId, subjectId: r.subjectId, periodsPerWeek: r.periodsPerWeek, sectionIds: requirementSectionIds(r) })),
     assignments: assignments.map((a) => ({ id: a.id, sectionId: a.sectionId, subjectRequirementId: a.subjectRequirementId, teacherId: a.teacherId })),
     teachers: [...teachers.values()],
-    teacherSubjects: teacherSubjects.map((link) => ({ teacherId: link.teacherId, subjectId: link.subjectId, gradeIds: link.grades.map((g) => g.gradeId), allGrades: link.gradeScope === 'ALL_GRADES' })),
+    teacherSubjects: teacherSubjects.map((link) => ({ teacherId: link.teacherId, subjectId: link.subjectId, gradeIds: link.grades.map((g) => g.gradeId), ...(link.streams.length > 0 ? { streamIds: link.streams.map((s) => s.streamId) } : {}), allGrades: link.gradeScope === 'ALL_GRADES' })),
     timingEvents: schedule ? schedule.breakPositions.map((afterPeriodNumber) => ({ afterPeriodNumber })) : [],
   };
 }

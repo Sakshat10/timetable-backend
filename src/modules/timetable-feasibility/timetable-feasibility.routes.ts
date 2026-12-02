@@ -138,6 +138,8 @@ const reportSchema = {
             properties: {
               gradeId: { type: 'string' },
               gradeName: { type: 'string' },
+              streamId: { type: 'string', description: 'Only where stream-level teacher eligibility is in use: the row is for this one stream of the grade' },
+              streamName: { type: 'string' },
               subjectId: { type: 'string' },
               subjectName: { type: 'string' },
               sectionCount: { type: 'integer' },

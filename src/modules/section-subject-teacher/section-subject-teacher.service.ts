@@ -188,14 +188,16 @@ async function fetchAssignmentWithOwnership(assignmentId: string, schoolId: stri
  *  1. teacher exists (404), belongs to the school (403)
  *  2. teacher is active (400)
  *  3. teacher is linked to the subject (400)
- *  4. that link is eligible for the grade (400): gradeScope ALL_GRADES, or an explicit eligibility row
+ *  4. that link is eligible for the section (400): gradeScope ALL_GRADES, a whole-grade eligibility row, or (streamed section) a row for the section's own stream
  */
 async function validateTeacherForAssignment(
   tx: Prisma.TransactionClient,
   schoolId: string,
   teacherId: string,
   subjectId: string,
-  gradeId: string
+  gradeId: string,
+  /** The section's stream (null for an unstreamed grade). A stream eligibility row covers ONLY sections of that stream. */
+  streamId: string | null
 ): Promise<void> {
   const teachers = await tx.$queryRaw<Array<{ id: string; schoolId: string; isActive: boolean }>>`
     SELECT "id", "schoolId", "isActive" FROM "teachers" WHERE "id" = ${teacherId} FOR SHARE`;
@@ -230,9 +232,25 @@ async function validateTeacherForAssignment(
     SELECT "id" FROM "teacher_subject_grades"
     WHERE "teacherSubjectId" = ${teacherSubject.id} AND "gradeId" = ${gradeId} FOR SHARE`;
 
-  if (eligibility.length === 0) {
-    throw new AppError(400, 'The teacher is not eligible to teach this subject for the section\'s grade');
+  // A whole-grade row covers every stream of the grade
+  if (eligibility.length > 0) return;
+
+  // Otherwise a streamed section may be covered by a row for ITS stream (and only that stream). Locked FOR SHARE like the grade row, so removing it waits.
+  if (streamId !== null) {
+    const streamRows = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT "id" FROM "teacher_subject_streams"
+      WHERE "teacherSubjectId" = ${teacherSubject.id} AND "streamId" = ${streamId} FOR SHARE`;
+    if (streamRows.length > 0) return;
+    // wording: a stream problem when the teacher is eligible for other streams of this grade, the unchanged grade message otherwise
+    const others = await tx.$queryRaw<Array<{ n: number }>>`
+      SELECT count(*)::int AS n FROM "teacher_subject_streams" tss JOIN "streams" st ON st."id" = tss."streamId"
+      WHERE tss."teacherSubjectId" = ${teacherSubject.id} AND st."gradeId" = ${gradeId}`;
+    if ((others[0]?.n ?? 0) > 0) {
+      throw new AppError(400, 'The teacher is not eligible to teach this subject for the section\'s stream');
+    }
   }
+
+  throw new AppError(400, 'The teacher is not eligible to teach this subject for the section\'s grade');
 }
 
 // ---------------------------------------------------------------------------
@@ -275,7 +293,8 @@ export class SectionSubjectTeacherService {
           schoolId,
           data.teacherId,
           requirement.subjectId,
-          section.gradeId
+          section.gradeId,
+          section.streamId
         );
 
         const existing = await tx.sectionSubjectTeacher.findUnique({
@@ -444,7 +463,8 @@ export class SectionSubjectTeacherService {
         schoolId,
         data.teacherId,
         owned.subjectRequirement.subjectId,
-        owned.section.gradeId
+        owned.section.gradeId,
+        owned.section.streamId
       );
 
       return tx.sectionSubjectTeacher.update({

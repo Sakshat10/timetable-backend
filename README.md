@@ -11,7 +11,7 @@ The frontend lives in a separate repository. This repository contains the API, t
 - **Multi-school, session based**: every authenticated endpoint derives the school from the admin's session cookie; the
   client never supplies it. A record that belongs to another school is refused (403); an unknown one is 404.
 - **School setup**: schools, admins (one-time setup token for the first admin), academic years, grades, streams, sections,
-  subjects, teachers, teacher-subject and teacher-subject-grade eligibility, subject requirements, section-subject-teacher
+  subjects, teachers, teacher-subject, teacher-subject-grade (whole-grade) and teacher-subject-stream (single-stream) eligibility, subject requirements, section-subject-teacher
   assignments, curriculum, and bulk creation endpoints.
 - **Schedule configuration**: working days, periods per day and one break position per day (no clock times).
 - **Feasibility analysis**: a read-only readiness report for an academic year (configuration, requirements, teacher

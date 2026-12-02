@@ -73,7 +73,9 @@ export async function teacherSubjectGradeRoutes(app: FastifyInstance): Promise<v
         description:
           'Mark a teacher-subject relationship as eligible for a grade. The teacher, subject and ' +
           'grade must all belong to the authenticated admin\'s school. The grade\'s academic year ' +
-          'must be DRAFT. The same grade cannot be added twice.',
+          'must be DRAFT. The same grade cannot be added twice. A grade eligibility covers the WHOLE grade, every ' +
+          'stream included: any stream eligibility (POST /teacher-subjects/{id}/streams) of this teacher-subject in ' +
+          'streams of this grade becomes redundant and is removed in the same transaction.',
         security: [{ cookieAuth: [] }],
         params: teacherSubjectIdParamsSchema,
         body: {
@@ -151,7 +153,9 @@ export async function teacherSubjectGradeRoutes(app: FastifyInstance): Promise<v
         summary: 'Remove grade eligibility',
         description:
           'Remove a grade eligibility. Only the relationship row is deleted; the teacher, subject, ' +
-          'teacher-subject and grade are untouched. The grade\'s academic year must be DRAFT.',
+          'teacher-subject and grade are untouched. The grade\'s academic year must be DRAFT. Refused with 409 while ' +
+          'teacher assignments depend on it (sections of streams the teacher is eligible for through stream ' +
+          'eligibility do not count: they stay covered).',
         security: [{ cookieAuth: [] }],
         params: {
           type: 'object',

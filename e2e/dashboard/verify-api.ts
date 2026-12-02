@@ -94,6 +94,14 @@ section('4. Teachers, subjects, structure, assignments');
 const teachers = await api('teachers', 'List teachers (with linked subjects)', 'GET', '/api/teachers', { expect: 200 });
 const tl: any[] = teachers.body.data;
 check('29 teachers (1 inactive, 1 without subjects)', tl.length === 29 && tl.filter((t) => t.isActive === false).length === 1 && tl.filter((t) => (t.subjects ?? []).length === 0).length === 1, `${tl.length}`);
+// Stream-level teacher eligibility (read-only shape capture on the seeded data; the write operations are documented from real responses in stream-eligibility-contracts.md)
+const eligLink = (await sql<{ id: string; teacherId: string }>(`SELECT ts.id, ts."teacherId" FROM teacher_subjects ts JOIN teacher_subject_grades g ON g."teacherSubjectId" = ts.id ORDER BY ts.id LIMIT 1`))[0]!;
+const combinedElig = await api('teacher-subject-eligibility', 'Combined grade and stream eligibility of a teacher-subject', 'GET', `/api/teacher-subjects/${eligLink.id}/eligibility`, { expect: 200 });
+check('combined eligibility: gradeScope + wholeGrades + streams (this seeded link has whole-grade eligibility and no stream eligibility)', ['SELECTED_GRADES', 'ALL_GRADES'].includes(combinedElig.body.data.gradeScope) && Array.isArray(combinedElig.body.data.wholeGrades) && combinedElig.body.data.wholeGrades.length >= 1 && Array.isArray(combinedElig.body.data.streams));
+const streamElig = await api('teacher-subject-streams', 'Stream eligibility of a teacher-subject (none in the seeded data)', 'GET', `/api/teacher-subjects/${eligLink.id}/streams`, { expect: 200 });
+check('stream eligibility list is an array, equal to the SQL count', Array.isArray(streamElig.body.data) && streamElig.body.data.length === await num(`SELECT count(*) FROM teacher_subject_streams WHERE "teacherSubjectId" = '${eligLink.id}'`));
+const tSubjects = await api('teacher-subjects-of-teacher', "List a teacher's subjects (with stream eligibility)", 'GET', `/api/teachers/${eligLink.teacherId}/subjects`, { expect: 200 });
+check("a teacher's subjects keep every existing field and add streamEligibility", tSubjects.body.data.length >= 1 && tSubjects.body.data.every((x: any) => typeof x.gradeScope === 'string' && x.subject?.code && Array.isArray(x.streamEligibility)));
 const subjects = await api('subjects', 'List subjects', 'GET', '/api/subjects', { expect: 200 });
 check('15 subjects', subjects.body.data.length === 15);
 const grades = await api('grades', 'List grades of a year', 'GET', '/api/grades', { query: { academicYearId: curYear }, expect: 200 });
@@ -248,6 +256,7 @@ for (const x of exchanges) {
   if (x.cookie) lines.push(`Response header: \`Set-Cookie: ${x.cookie}\``, '');
   lines.push(`Response **${x.status}** shape:`, '```ts', typeOf([x.response], ''), '```', '', 'Example (trimmed):', '```json', JSON.stringify(trim(x.response), null, 2), '```', '');
 }
+lines.push(readFileSync(join(here, 'stream-eligibility-contracts.md'), 'utf8'), ''); // hand-maintained appendix: write operations, captured from real responses
 writeFileSync(join(here, 'API_CONTRACTS.md'), lines.join('\n'));
 writeFileSync(join(here, '.run', 'api-contracts.json'), JSON.stringify(exchanges, null, 2));
 console.log(`\nwrote e2e/dashboard/API_CONTRACTS.md (${exchanges.length} exchanges) and .run/api-contracts.json`);

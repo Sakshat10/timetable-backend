@@ -85,6 +85,7 @@ export async function loadSchedulingInput(schoolId: string, academicYearId: stri
           subjectId: true,
           gradeScope: true,
           grades: { where: { grade: inYear }, select: { gradeId: true } },
+          streams: { where: { stream: { grade: inYear } }, select: { streamId: true } },
         },
       });
 
@@ -112,6 +113,7 @@ export async function loadSchedulingInput(schoolId: string, academicYearId: stri
           teacherId: link.teacherId,
           subjectId: link.subjectId,
           gradeIds: link.grades.map((g) => g.gradeId),
+          ...(link.streams.length > 0 ? { streamIds: link.streams.map((s) => s.streamId) } : {}),
           allGrades: link.gradeScope === 'ALL_GRADES',
         })),
       };

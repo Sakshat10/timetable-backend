@@ -114,9 +114,9 @@ export class RecordDeletionService {
       await lockGrade(tx, stream.gradeId);
       const locked = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "streams" WHERE "id" = ${streamId} FOR UPDATE`;
       if (locked.length === 0) throw new AppError(404, 'Stream not found');
-      const [sections, requirements] = await Promise.all([tx.section.count({ where: { streamId } }), tx.subjectRequirement.count({ where: { streamId } })]);
-      // Sections would otherwise silently become "no stream" (the FK is SET NULL) and the requirements would be cascade-deleted
-      refuseIfBlocked(`Stream "${stream.name}"`, [count(sections, 'section'), count(requirements, 'subject requirement')], 'Delete those sections and requirements first.');
+      const [sections, requirements, eligibility] = await Promise.all([tx.section.count({ where: { streamId } }), tx.subjectRequirement.count({ where: { streamId } }), tx.teacherSubjectStream.count({ where: { streamId } })]);
+      // Sections would otherwise silently become "no stream" (the FK is SET NULL), the requirements would be cascade-deleted, and so would the teachers' stream eligibility
+      refuseIfBlocked(`Stream "${stream.name}"`, [count(sections, 'section'), count(requirements, 'subject requirement'), count(eligibility, 'teacher stream eligibility entry', 'teacher stream eligibility entries')], 'Delete those sections, requirements and teacher stream eligibility entries first.');
       await tx.stream.delete({ where: { id: streamId } });
     });
   }

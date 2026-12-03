@@ -5,7 +5,7 @@ import { sendTooManyRequests } from './rate-limit.distributed.js';
 // General ceiling on AUTHENTICATED traffic: at most `max` requests per school per minute (default 600 = 10 per second for a whole school; a timetable UI
 // needs a small fraction of that). In MEMORY and per API process: no database write per request, so it costs nothing and cannot be a database load.
 // With N instances behind a load balancer the effective ceiling is up to N x max; a global ceiling belongs at the proxy. The expensive operations have their
-// own shared PostgreSQL limits (operation-limits.ts). The identity is the school of the VERIFIED session; /health, /docs and the public routes are never
+// own shared PostgreSQL limits (operation-limits.ts). The identity is the school of the VERIFIED session; /health, /documentation and the public routes are never
 // counted (they carry no session). Fixed window; the map is bounded (oldest entries are dropped at capacity), so the school count cannot grow memory.
 // ---------------------------------------------------------------------------
 

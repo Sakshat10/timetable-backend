@@ -33,7 +33,7 @@ async function main(): Promise<void> {
   await assertQueueIsEmpty();
   const before = await fingerprint();
   const newBefore = await newTableCounts();
-  const app = await buildApp({ env: { ...process.env, ENABLE_API_DOCS: 'true' } }); // the test reads /docs/json: docs are off by default in production (B-7)
+  const app = await buildApp({ env: { ...process.env, ENABLE_API_DOCS: 'true' } }); // the test reads /documentation/json: docs are off by default in production (B-7)
   await app.ready();
   const worldA = await createWorld('M11VA');
   await new Promise((r) => setTimeout(r, 5));
@@ -666,8 +666,8 @@ async function main(): Promise<void> {
       check('every field of the publish response is documented', JSON.stringify(Object.keys(pbR).sort()) === JSON.stringify(Object.keys(pbSchema.properties).sort()), Object.keys(pbR).join(','));
       const refusal = await move(tokA, vS, { entryId: dS.entries[0].id, to: { dayOfWeek: 'MONDAY', periodNumber: 1 }, expectedRevision: 3 });
       check('a refusal is the standard envelope plus data.code: {success, message, data:{code,...}}', refusal.body.success === false && typeof refusal.body.message === 'string' && typeof refusal.body.data.code === 'string' && JSON.stringify(Object.keys(refusal.body).sort()) === '["data","message","success"]');
-      const docs = await app.inject({ method: 'GET', url: '/docs/json' });
-      check('Swagger loads (/docs/json) and lists the new paths', docs.statusCode === 200 && ['/api/timetable-versions/{id}/moves', '/api/timetable-versions/{id}/locks', '/api/timetable-versions/{id}/validation', '/api/timetable-versions/{id}/publish'].every((p) => JSON.parse(docs.body).paths[p]));
+      const docs = await app.inject({ method: 'GET', url: '/documentation/json' });
+      check('Swagger loads (/documentation/json) and lists the new paths', docs.statusCode === 200 && ['/api/timetable-versions/{id}/moves', '/api/timetable-versions/{id}/locks', '/api/timetable-versions/{id}/validation', '/api/timetable-versions/{id}/publish'].every((p) => JSON.parse(docs.body).paths[p]));
     }
 
     // ===================================================================================================================

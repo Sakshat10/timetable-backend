@@ -15,7 +15,7 @@ also the job queue for timetable generation.
         ▼
  ┌──────────────────────────────── Node.js process ────────────────────────────────┐
  │  Fastify app (src/app.ts)                                                       │
- │    CORS · cookies · Swagger (/docs) · /health · /api/* routes                   │
+ │    CORS · cookies · Swagger (/documentation) · /health · /api/* routes                   │
  │      route → authMiddleware → controller (Zod) → service (rules + Prisma)       │
  │                                                                                 │
  │  Generation runner (in the same process, started by src/server.ts)              │

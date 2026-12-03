@@ -30,7 +30,7 @@ fi
 
 # Test 2: Swagger UI accessible
 echo -n "2. Swagger UI accessible... "
-SWAGGER_STATUS=$(curl -s -m 5 -o /dev/null -w "%{http_code}" "$API_URL/docs")
+SWAGGER_STATUS=$(curl -s -m 5 -o /dev/null -w "%{http_code}" "$API_URL/documentation")
 if [ "$SWAGGER_STATUS" -eq 200 ]; then
   echo -e "${GREEN}✓ PASS${NC}"
   ((PASSED++))
@@ -41,7 +41,7 @@ fi
 
 # Test 3: OpenAPI JSON spec
 echo -n "3. OpenAPI JSON spec... "
-OPENAPI=$(curl -s -m 5 "$API_URL/docs/json")
+OPENAPI=$(curl -s -m 5 "$API_URL/documentation/json")
 if echo "$OPENAPI" | grep -q '"openapi":"3.0.3"'; then
   echo -e "${GREEN}✓ PASS${NC}"
   ((PASSED++))
@@ -179,8 +179,8 @@ if [ $FAILED -eq 0 ]; then
   echo -e "${GREEN}✓ ALL TESTS PASSED - SWAGGER IMPLEMENTATION COMPLETE${NC}"
   echo ""
   echo "Documentation:"
-  echo "  Swagger UI: $API_URL/docs"
-  echo "  OpenAPI JSON: $API_URL/docs/json"
+  echo "  Swagger UI: $API_URL/documentation"
+  echo "  OpenAPI JSON: $API_URL/documentation/json"
   echo ""
   echo "Modules Verified:"
   echo "  ✓ Health Check"

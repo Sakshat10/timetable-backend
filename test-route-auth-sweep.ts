@@ -31,7 +31,7 @@ const routes = routesOf(app.printRoutes({ commonPrefix: false }));
 check(`the route table was read (${routes.length} method+path pairs)`, routes.length > 80, String(routes.length));
 const problems: string[] = [];
 for (const r of routes) {
-  if (r.url.startsWith('/docs')) continue;
+  if (r.url.startsWith('/documentation')) continue;
   const key = `${r.method} ${r.url.replace(UUID, ':id')}`;
   if (PUBLIC.has(`${r.method} ${r.url}`)) continue;
   for (const cookie of [undefined, 'session_token=not-a-real-token', `session_token=${'a'.repeat(64)}`]) {

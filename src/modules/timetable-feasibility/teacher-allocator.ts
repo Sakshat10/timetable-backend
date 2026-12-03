@@ -25,8 +25,10 @@ export interface AllocationUnit {
 
 export interface AllocationInput {
   units: readonly AllocationUnit[];
-  /** Weekly capacity of every teacher (the same for all: min(32, weekly slots)). */
+  /** The default weekly capacity of a teacher: min(32, weekly slots). */
   teacherCapacity: number;
+  /** A teacher's OWN weekly capacity where it differs from the default (configured maximum, see src/utils/teacher-capacity.ts). Missing = the default. */
+  capacityByTeacher?: ReadonlyMap<string, number>;
   /** Periods already carried by explicit assignments, per teacher. Missing = 0. */
   fixedLoad: ReadonlyMap<string, number>;
 }
@@ -46,9 +48,9 @@ const compare = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 const MAX_SEARCH_STEPS = 200_000;
 
 export function allocateTeachers(input: AllocationInput): AllocationResult {
-  const { teacherCapacity } = input;
+  const { teacherCapacity, capacityByTeacher } = input;
   const load = new Map<string, number>(input.fixedLoad);
-  const remaining = (teacherId: string): number => teacherCapacity - (load.get(teacherId) ?? 0);
+  const remaining = (teacherId: string): number => (capacityByTeacher?.get(teacherId) ?? teacherCapacity) - (load.get(teacherId) ?? 0);
 
   const assigned = new Map<string, string>();
   const noCandidates: string[] = [];

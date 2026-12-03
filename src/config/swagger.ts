@@ -4,7 +4,7 @@ import swaggerUi from '@fastify/swagger-ui';
 import { isRelaxedEnvironment } from './security.js';
 
 /**
- * Whether the public API documentation (the /docs UI and /docs/json) is served (audit finding B-7).
+ * Whether the public API documentation (the /documentation UI and /documentation/json) is served (audit finding B-7).
  * Default: only in development and test. Anywhere else (production, staging, an unset NODE_ENV) it is OFF.
  * ENABLE_API_DOCS=true|1|yes turns it on explicitly; ENABLE_API_DOCS=false|0|no turns it off even in development.
  * Any other value is a startup error.
@@ -30,12 +30,9 @@ export async function registerSwagger(app: FastifyInstance, settings: Record<str
         description: 'Backend API for the School Timetable Maker application. Provides endpoints for managing schools, admin authentication, academic years, grades, streams, sections, subjects, teachers, teacher eligibility, subject requirements, section subject teacher assignments, the schedule configuration, the timetable feasibility report, timetable generation and generated timetable versions.',
         version: '1.0.0',
       },
-      servers: [
-        {
-          url: 'http://localhost:4000',
-          description: 'Development server',
-        },
-      ],
+      // A relative server URL: "Try it out" calls whichever host serves this page (Render in production, localhost in development), so the
+      // session cookie set by POST /api/admin/login is same-origin and is sent back by the browser.
+      servers: [{ url: '/', description: 'This server' }],
       tags: [
         { name: 'Health', description: 'Health check endpoints' },
         { name: 'School', description: 'School management endpoints' },
@@ -49,6 +46,7 @@ export async function registerSwagger(app: FastifyInstance, settings: Record<str
         { name: 'Teacher Subject', description: 'Teacher to subject association endpoints' },
         { name: 'Teacher Subject Grade', description: 'Teacher subject grade eligibility endpoints (academic-year specific)' },
         { name: 'Teacher Subject Stream', description: 'Teacher subject stream eligibility endpoints (one stream of a grade; a grade eligibility covers all its streams)' },
+        { name: 'Teacher Workload', description: 'Teacher weekly workload capacity: maximum periods per week, assigned and available periods' },
         { name: 'Subject Requirement', description: 'Weekly period requirements per grade or stream and subject (academic-year specific)' },
         { name: 'Section Subject Teacher', description: 'Which teacher teaches which subject to which section (academic-year specific, configuration only)' },
         { name: 'Schedule Config', description: 'The standard weekly time grid per academic year: working days, periods and timing events' },
@@ -65,7 +63,7 @@ export async function registerSwagger(app: FastifyInstance, settings: Record<str
             type: 'apiKey',
             in: 'cookie',
             name: 'session_token',
-            description: 'Session cookie (HTTP-only, set by login endpoint)',
+            description: 'Session cookie (HTTP-only). Call POST /api/admin/login from this page: the browser stores the cookie and sends it with every later request, so no token needs to be pasted into Authorize.',
           },
         },
       },
@@ -74,9 +72,9 @@ export async function registerSwagger(app: FastifyInstance, settings: Record<str
 
   if (!serveDocs) return;
 
-  // Register Swagger UI (the /docs routes)
+  // Register Swagger UI (the /documentation routes: the UI, /documentation/json and /documentation/yaml)
   await app.register(swaggerUi, {
-    routePrefix: '/docs',
+    routePrefix: '/documentation',
     uiConfig: {
       docExpansion: 'list',
       deepLinking: true,

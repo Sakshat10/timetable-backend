@@ -151,6 +151,23 @@ const reportSchema = {
             },
           },
         },
+        subjectCapacity: {
+          type: 'array',
+          description: 'Unassigned demand of one subject across ALL its grades and streams against the capacity of its eligible teachers, every teacher counted ONCE (a teacher eligible in several grades has one shared weekly capacity). Do not sum eligibleRemainingCapacity over subjectGroups: that counts a teacher once per grade.',
+          items: {
+            type: 'object',
+            properties: {
+              subjectId: { type: 'string' },
+              subjectName: { type: 'string' },
+              groupCount: { type: 'integer' },
+              sectionCount: { type: 'integer' },
+              unassignedPeriods: { type: 'integer' },
+              eligibleTeacherCount: { type: 'integer' },
+              eligibleRemainingCapacity: { type: 'integer' },
+              shortfall: { type: 'integer' },
+            },
+          },
+        },
       },
     },
     notChecked: {

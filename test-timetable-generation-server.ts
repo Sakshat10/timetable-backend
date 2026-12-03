@@ -58,7 +58,7 @@ async function main(): Promise<void> {
     check(`the server's own runner solved it: ${[...seen].join(' -> ')}`, last?.status === 'SUCCEEDED' && last?.result?.solutionSource === 'CP_SAT' && typeof last.versionId === 'string', JSON.stringify(last)?.slice(0, 300));
     const ver = await http(s1, 'GET', `/api/timetable-versions/${last.versionId}`);
     check('the version is readable over HTTP with all 87 entries', ver.status === 200 && ver.body.data.entries.length === 87, `${ver.status}`);
-    const docs = await fetch(`${s1.base}/docs/json`);
+    const docs = await fetch(`${s1.base}/documentation/json`);
     check('Swagger is served by the real server and lists the generation endpoints', docs.ok && Object.keys((await docs.json() as any).paths).filter((p) => /timetable-(generations|versions)/.test(p)).length === 10); // Phase 6: 4 paths; Phase 7 added moves, locks, validation, publish; Phase 7F-1 added the timetable view; Phase 7F-2 added the clone
 
     section('2. SIGTERM while a solve is running: the runner stops gracefully and the run is requeued, not lost');

@@ -39,7 +39,7 @@ fi
 
 # Test 2: Swagger UI
 echo -n "Test 2: Swagger UI accessible... "
-SWAGGER_STATUS=$(curl -s -o /dev/null -w "%{http_code}" "$API_URL/docs")
+SWAGGER_STATUS=$(curl -s -o /dev/null -w "%{http_code}" "$API_URL/documentation")
 if [ "$SWAGGER_STATUS" -eq 200 ]; then
   echo -e "${GREEN}✓ PASS${NC}"
   ((PASSED++))
@@ -50,7 +50,7 @@ fi
 
 # Test 3: OpenAPI JSON
 echo -n "Test 3: OpenAPI JSON spec... "
-OPENAPI_STATUS=$(curl -s -o /dev/null -w "%{http_code}" "$API_URL/docs/json")
+OPENAPI_STATUS=$(curl -s -o /dev/null -w "%{http_code}" "$API_URL/documentation/json")
 if [ "$OPENAPI_STATUS" -eq 200 ]; then
   echo -e "${GREEN}✓ PASS${NC}"
   ((PASSED++))
@@ -107,7 +107,7 @@ echo "----------------------------------------"
 
 # For Admin tests, we need an existing school
 # Try to get an existing school from the database
-EXISTING_SCHOOL=$(curl -s "$API_URL/docs/json" 2>/dev/null | head -1)
+EXISTING_SCHOOL=$(curl -s "$API_URL/documentation/json" 2>/dev/null | head -1)
 # We'll use a hardcoded UUID that we know exists from previous tests
 # If this doesn't exist, tests will fail appropriately
 
@@ -325,8 +325,8 @@ echo ""
 if [ $FAILED -eq 0 ]; then
   echo -e "${GREEN}✓ ALL TESTS PASSED${NC}"
   echo ""
-  echo "Swagger UI: $API_URL/docs"
-  echo "OpenAPI Spec: $API_URL/docs/json"
+  echo "Swagger UI: $API_URL/documentation"
+  echo "OpenAPI Spec: $API_URL/documentation/json"
   exit 0
 else
   echo -e "${RED}✗ SOME TESTS FAILED${NC}"

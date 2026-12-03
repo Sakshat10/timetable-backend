@@ -11,7 +11,7 @@ The frontend lives in a separate repository. This repository contains the API, t
 - **Multi-school, session based**: every authenticated endpoint derives the school from the admin's session cookie; the
   client never supplies it. A record that belongs to another school is refused (403); an unknown one is 404.
 - **School setup**: schools, admins (one-time setup token for the first admin), academic years, grades, streams, sections,
-  subjects, teachers, teacher-subject, teacher-subject-grade (whole-grade) and teacher-subject-stream (single-stream) eligibility, subject requirements, section-subject-teacher
+  subjects, teachers, teacher-subject, teacher-subject-grade (whole-grade) and teacher-subject-stream (single-stream) eligibility, teacher workload capacity (maximum weekly periods per teacher), subject requirements, section-subject-teacher
   assignments, curriculum, and bulk creation endpoints.
 - **Schedule configuration**: working days, periods per day and one break position per day (no clock times).
 - **Feasibility analysis**: a read-only readiness report for an academic year (configuration, requirements, teacher
@@ -23,7 +23,7 @@ The frontend lives in a separate repository. This repository contains the API, t
   published versions are immutable history; a draft whose configuration changed since generation is reported as stale.
 - **Substitutions**: teacher absences, cover requests, automatic and manual substitute assignment with a school-level policy
   for four consecutive periods, and a history of events.
-- **API documentation**: Swagger UI at `/docs` and the OpenAPI document at `/docs/json`, served only in development and test. Elsewhere they are off unless `ENABLE_API_DOCS=true`.
+- **API documentation**: Swagger UI at `/documentation` and the OpenAPI document at `/documentation/json`, served only in development and test. Elsewhere (including production on Render) they are off unless `ENABLE_API_DOCS=true`. To try protected routes, call `POST /api/admin/login` from the page: the browser keeps the session cookie.
 
 ## Tech stack
 
@@ -127,7 +127,7 @@ npm start          # run the compiled build
 npm run typecheck  # type-check without emitting
 ```
 
-Health check: `GET /health`. Swagger UI: `http://localhost:4000/docs` (development and test only; set `ENABLE_API_DOCS=true` to serve it elsewhere).
+Health check: `GET /health`. Swagger UI: `http://localhost:4000/documentation` (development and test only; set `ENABLE_API_DOCS=true` to serve it elsewhere).
 
 To issue a new setup token for a school whose token expired or that has no admin yet:
 `npm run setup-token -- --school-id <uuid> --confirm-code <school code> [--ttl-hours <1-168>]`

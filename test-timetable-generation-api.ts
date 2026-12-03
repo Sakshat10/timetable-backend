@@ -44,7 +44,7 @@ async function main(): Promise<void> {
   await assertQueueIsEmpty();
   const before = await fingerprint();
   const newBefore = await newTableCounts();
-  const app = await buildApp({ env: { ...process.env, ENABLE_API_DOCS: 'true' } }); // the test reads /docs/json: docs are off by default in production (B-7)
+  const app = await buildApp({ env: { ...process.env, ENABLE_API_DOCS: 'true' } }); // the test reads /documentation/json: docs are off by default in production (B-7)
   await app.ready();
   const worldA = await createWorld('M11AP');
   await new Promise((r) => setTimeout(r, 5));
@@ -648,9 +648,9 @@ async function main(): Promise<void> {
       // Phase 7E added two OPTIONAL fields that exist only when the request named a source draft; a plain generation's response is unchanged
       check('every field of the 202 response is documented (the two Phase 7E fields are documented as optional and absent from a plain generation)', JSON.stringify(Object.keys(liveAcc).sort()) === JSON.stringify(Object.keys(acc.properties).filter((k) => k !== 'sourceVersionId' && k !== 'lockedEntryCount').sort()) && ['sourceVersionId', 'lockedEntryCount'].every((k) => k in acc.properties), `${Object.keys(liveAcc).sort().join(',')}`);
       await deactivateAll();
-      const docs = await app.inject({ method: 'GET', url: '/docs/json' });
+      const docs = await app.inject({ method: 'GET', url: '/documentation/json' });
       const docsJson = docs.statusCode === 200 ? JSON.parse(docs.body) : null;
-      check('Swagger loads: /docs/json and the UI', docs.statusCode === 200 && !!docsJson?.paths?.['/api/timetable-generations'] && (await app.inject({ method: 'GET', url: '/docs' })).statusCode < 400, `${docs.statusCode}`);
+      check('Swagger loads: /documentation/json and the UI', docs.statusCode === 200 && !!docsJson?.paths?.['/api/timetable-generations'] && (await app.inject({ method: 'GET', url: '/documentation' })).statusCode < 400, `${docs.statusCode}`);
       check('the Swagger tags list the two new tags', ['Timetable Generation', 'Timetable Version'].every((t) => spec.tags.some((x: any) => x.name === t)));
       const stale = ops.filter((o) => o.path.includes('timetable-generat') && !expected.includes(`${o.method.toUpperCase()} ${o.path}`));
       check('no stale or extra operation exists under the generation paths', stale.length === 0);

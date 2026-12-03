@@ -1,5 +1,6 @@
 import { type SchedulingInput } from '../timetable-feasibility/timetable-feasibility.analyzer.js';
 import { EligibilityIndex } from '../../utils/teacher-eligibility.js';
+import { isValidWeeklyLimit, weeklyCapacityOf } from '../../utils/teacher-capacity.js';
 import {
   CONTRACT_VERSION,
   DAYS_OF_WEEK,
@@ -179,6 +180,7 @@ export function normalizeProblem(snapshot: GenerationSnapshot, options: Normaliz
   const dayCount = sortedDays.length;
   const periodsPerDay = schedule.periodsPerDay;
   const weeklySlots = dayCount * periodsPerDay;
+  // The system default weekly capacity (a teacher without a configured maximum). A teacher's OWN capacity is capacityOf() below.
   const teacherCapacity = Math.min(MAX_TEACHER_PERIODS_PER_WEEK, weeklySlots);
 
   const breakAfter = new Set(snapshot.timingEvents.map((e) => e.afterPeriodNumber));
@@ -193,6 +195,11 @@ export function normalizeProblem(snapshot: GenerationSnapshot, options: Normaliz
   const requirements = new Map(snapshot.requirements.map((r) => [r.id, r]));
   const subjects = new Map(snapshot.subjects.map((s) => [s.id, s]));
   const teachers = new Map(snapshot.teachers.map((t) => [t.id, t]));
+  // Per-teacher weekly capacity: the configured maximum (default 32), never more than the week has slots (src/utils/teacher-capacity.ts). The same value goes to the
+  // allocation, the over-capacity check, the locks and, as `weeklyCapacity`, to the solver and the validators: nobody is ever scheduled beyond it.
+  const capacityOf = (teacherId: string): number => weeklyCapacityOf(teachers.get(teacherId)?.maxWeeklyPeriods, weeklySlots);
+  const capacityByTeacher = new Map(snapshot.teachers.map((t) => [t.id, capacityOf(t.id)] as const));
+  const anyConfiguredLimit = snapshot.teachers.some((t) => isValidWeeklyLimit(t.maxWeeklyPeriods));
   // The ONE eligibility rule (src/utils/teacher-eligibility.ts): ALL_GRADES, a whole-grade row, or (streamed sections) a row for the section's own stream.
   const eligibility = new EligibilityIndex(snapshot.teacherSubjects);
   const streamIdsOfGrade = (gradeId: string): string[] => snapshot.streams.filter((st) => st.gradeId === gradeId).map((st) => st.id);
@@ -353,6 +360,7 @@ export function normalizeProblem(snapshot: GenerationSnapshot, options: Normaliz
     const allocation = allocateTeachers({
       units: autoUnits.map((u) => ({ key: u.key, periods: u.requirement.periodsPerWeek, candidates: candidatesFor(u.requirement.subjectId, u.section) })),
       teacherCapacity,
+      capacityByTeacher,
       fixedLoad: teacherLoad,
     });
 
@@ -382,7 +390,7 @@ export function normalizeProblem(snapshot: GenerationSnapshot, options: Normaliz
       const requirement = list[0]!.requirement;
       out.add({
         code: 'TEACHER_ALLOCATION_FAILED',
-        message: `${list.length} section(s) could not be given an eligible teacher within the weekly capacity of ${teacherCapacity} periods`,
+        message: anyConfiguredLimit ? `${list.length} section(s) could not be given an eligible teacher within the teachers' weekly capacities` : `${list.length} section(s) could not be given an eligible teacher within the weekly capacity of ${teacherCapacity} periods`,
         entity: { type: 'REQUIREMENT', id: requirementId },
         details: { subjectId: requirement.subjectId, gradeId: requirement.gradeId, periodsPerWeek: requirement.periodsPerWeek, sectionIds: list.map((u) => u.section.id).slice(0, 20), count: list.length, capacity: teacherCapacity },
       });
@@ -406,12 +414,12 @@ export function normalizeProblem(snapshot: GenerationSnapshot, options: Normaliz
 
   // ---- capacity -------------------------------------------------------------
   for (const [teacherId, load] of [...teacherLoad].sort(([a], [b]) => compare(a, b))) {
-    if (load > teacherCapacity) {
+    if (load > capacityOf(teacherId)) {
       out.add({
         code: 'TEACHER_OVER_CAPACITY',
-        message: `Teacher is assigned ${load} periods per week; the limit is ${teacherCapacity}`,
+        message: `Teacher is assigned ${load} periods per week; the limit is ${capacityOf(teacherId)}`,
         entity: { type: 'TEACHER', id: teacherId },
-        details: { load, capacity: teacherCapacity },
+        details: { load, capacity: capacityOf(teacherId) },
       });
     }
   }
@@ -434,6 +442,7 @@ export function normalizeProblem(snapshot: GenerationSnapshot, options: Normaliz
       workingDays: new Set(sortedDays),
       periodsPerDay,
       teacherCapacity,
+      capacityByTeacher,
     });
     for (const lockIssue of resolved.issues) out.add(lockIssue);
     fixedEntries = resolved.fixedEntries;
@@ -452,7 +461,7 @@ export function normalizeProblem(snapshot: GenerationSnapshot, options: Normaliz
       maxTeacherPeriodsPerWeek: MAX_TEACHER_PERIODS_PER_WEEK,
     },
     sections: [...sectionDemand.keys()].sort(compare).map((id) => ({ id })),
-    teachers: [...teacherLoad.keys()].sort(compare).map((id) => ({ id, weeklyCapacity: teacherCapacity })),
+    teachers: [...teacherLoad.keys()].sort(compare).map((id) => ({ id, weeklyCapacity: capacityOf(id) })),
     assignments: [...validAssignments].sort((a, b) => compare(a.id, b.id)),
     fixedEntries,
   };

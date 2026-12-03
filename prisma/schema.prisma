@@ -271,6 +271,9 @@ model Teacher {
   name         String
   employeeCode String?
   isActive     Boolean @default(true)
+  // The most periods per week this teacher may teach (1..MAX_TEACHER_PERIODS_PER_WEEK, the system ceiling; the range is also a CHECK in the migration SQL). NULL = not configured:
+  // the system default applies (the ceiling), exactly as before this column existed. Feasibility, generation (the solver's per-teacher weeklyCapacity) and the validators use it.
+  maxWeeklyPeriods Int?
 
   school          School           @relation(fields: [schoolId], references: [id], onDelete: Cascade)
   teacherSubjects TeacherSubject[]

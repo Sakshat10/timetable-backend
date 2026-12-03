@@ -54,7 +54,7 @@ async function main(): Promise<void> {
   const newBefore = await newTableCounts();
   const worldA: World = await createWorld('M11KA');
   const worldB: World = await createWorld('M11KB');
-  const app = await buildApp({ env: { ...process.env, ENABLE_API_DOCS: 'true' } }); // the test reads /docs/json: docs are off by default in production (B-7)
+  const app = await buildApp({ env: { ...process.env, ENABLE_API_DOCS: 'true' } }); // the test reads /documentation/json: docs are off by default in production (B-7)
   const savedCap = process.env.MAX_DRAFTS_PER_YEAR;
 
   const login = async (world: World): Promise<string> => {
@@ -366,7 +366,7 @@ async function main(): Promise<void> {
       const data = op.responses['201'].content['application/json'].schema.properties.data.properties;
       check('the 201 body documents the version summary plus clonedFromId, clonedFromVersionNumber, lockMode and periodTimesCaptured', ['id', 'status', 'revision', 'versionNumber', 'entryCount', 'lockedCount', 'clonedFromId', 'clonedFromVersionNumber', 'lockMode', 'periodTimesCaptured'].every((k) => data[k]));
       check('the description explains lock modes, snapshots, staleness, the cap (DRAFT_LIMIT_REACHED, MAX_DRAFTS_PER_YEAR), BUSY and non-idempotence', /KEEP/.test(op.description) && /ALL locks every lesson/.test(op.description) && /DRAFT_LIMIT_REACHED/.test(op.description) && /MAX_DRAFTS_PER_YEAR/.test(op.description) && /BUSY/.test(op.description) && /Not idempotent/.test(op.description) && /period times/.test(op.description));
-      check('/docs/json serves it', (await app.inject({ method: 'GET', url: '/docs/json' })).body.includes('cloneTimetableVersion'));
+      check('/documentation/json serves it', (await app.inject({ method: 'GET', url: '/documentation/json' })).body.includes('cloneTimetableVersion'));
     }
   } finally {
     section('9. Cleanup and proof that nothing existing changed');

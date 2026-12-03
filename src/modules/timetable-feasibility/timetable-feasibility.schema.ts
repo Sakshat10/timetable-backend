@@ -137,6 +137,23 @@ export interface SubjectGroupBreakdownRow {
   eligibleRemainingCapacity: number;
 }
 
+/**
+ * Unassigned demand of ONE SUBJECT across all its grades and streams against the capacity of the teachers eligible for it, every teacher counted ONCE: a teacher who is
+ * eligible for the subject in several grades has one shared weekly capacity, not one per grade (summing `eligibleRemainingCapacity` over subjectGroups rows would count
+ * that teacher several times). `shortfall` is this subject's own gap (demand minus that shared capacity, never negative); subjects competing for the SAME teachers are
+ * checked together by ELIGIBLE_TEACHER_CAPACITY_INSUFFICIENT (kind POOLED).
+ */
+export interface SubjectCapacityBreakdownRow {
+  subjectId: string;
+  subjectName: string;
+  groupCount: number;
+  sectionCount: number;
+  unassignedPeriods: number;
+  eligibleTeacherCount: number;
+  eligibleRemainingCapacity: number;
+  shortfall: number;
+}
+
 export interface FeasibilityReportCore {
   academicYear: { id: string; name: string; status: 'DRAFT' | 'ACTIVE' | 'COMPLETED' };
   status: 'READY' | 'NOT_READY';
@@ -167,6 +184,7 @@ export interface FeasibilityReportCore {
     sections: SectionBreakdownRow[];
     teachers: TeacherBreakdownRow[];
     subjectGroups: SubjectGroupBreakdownRow[];
+    subjectCapacity: SubjectCapacityBreakdownRow[];
   };
   notChecked: string[];
 }

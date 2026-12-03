@@ -1,3 +1,8 @@
+## API documentation moved to /documentation
+- Swagger UI is now at `/documentation` and the OpenAPI document at `/documentation/json` (it was `/docs`; the old paths are gone). Still off outside development and test unless `ENABLE_API_DOCS=true` (audit finding B-7): set it on Render to publish the documentation.
+- The OpenAPI `servers` entry is now the relative `/`, so "Try it out" calls the host that serves the page and the session cookie from `POST /api/admin/login` is same-origin. Authentication is the `session_token` cookie (`cookieAuth`); there is no bearer token.
+- `test-api-docs.ts` now also checks the served UI, the OpenAPI document, the important routes, the security scheme on every protected operation, and that no secret appears in the documentation.
+
 ## Automatic substitution review (migration 20261102090000_add_consecutive_period_policy)
 - School policy for four consecutive periods: `GET/PUT /api/substitution-settings` (`ALLOW`, `PREFER_AVOID` default, `NEVER_ALLOW`); PREFER_AVOID now assigns a last resort automatically (it previously left the lesson OPEN); NEVER_ALLOW refuses automatic and manual assignment (`409 FOUR_CONSECUTIVE_NOT_ALLOWED`).
 - Publishing a version now reconciles and allocates its cover requests after the commit (`data.substitution` in the publish response); a request replacing an admin's manual assignment is held for review, never auto-filled.
@@ -21,6 +26,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ---
 
 ## [Unreleased]
+
+### Added - Teacher workload capacity (migration 20261202090000_add_teacher_max_weekly_periods)
+- New optional column `teachers.maxWeeklyPeriods` (1..32, CHECK constraint; NULL = the system default of 32). **Additive only**: no existing row changes and every existing teacher keeps the 32-period limit.
+- New endpoints: `GET /api/teachers/:id/workload?academicYearId=`, `PATCH /api/teachers/:id/workload` (`{maxWeeklyPeriods: 1..32 | null}`), `GET /api/teacher-workloads?academicYearId=` (maximum, assigned, scheduled and available periods; totals).
+- Feasibility and generation use each teacher's own maximum: allocation, capacity checks, locks, and the solver's per-teacher `weeklyCapacity` (the validators enforce it): no teacher is scheduled beyond it. Teachers without a configured maximum produce exactly the same solver input as before.
+- Shared capacity is counted once per teacher (pooled check); new `breakdown.subjectCapacity` per subject (demand vs the union of eligible teachers' remaining capacity); a group error carries the subject-wide figures when the subject has several groups.
+- Lowering a maximum below the workload already carried in a DRAFT/ACTIVE year (assignments or published lessons) is refused (409); raising one assigns nothing and never touches published timetables.
 
 ### Added - Stream-level teacher eligibility (migration 20261201090000_add_teacher_subject_streams)
 - New table `teacher_subject_streams` (`teacherSubjectId`, `streamId`; unique together; cascade with the link and the stream). **Additive only**: `teacher_subject_grades` and every existing row are untouched, and a grade row still means the whole grade, every stream included.

@@ -52,7 +52,7 @@ async function main(): Promise<void> {
   const newBefore = await newTableCounts();
   const worldA: World = await createWorld('M11SA');
   const worldB: World = await createWorld('M11SB');
-  const app = await buildApp({ env: { ...process.env, ENABLE_API_DOCS: 'true' } }); // the test reads /docs/json: docs are off by default in production (B-7)
+  const app = await buildApp({ env: { ...process.env, ENABLE_API_DOCS: 'true' } }); // the test reads /documentation/json: docs are off by default in production (B-7)
   const savedCap = process.env.MAX_DRAFTS_PER_YEAR;
 
   const login = async (world: World): Promise<string> => {
@@ -334,7 +334,7 @@ async function main(): Promise<void> {
       check('the clone documents includeStaleness (boolean, default false) and forbids other fields', body.properties.includeStaleness?.type === 'boolean' && body.properties.includeStaleness?.default === false && body.additionalProperties === false && JSON.stringify(body.properties.lockMode.enum) === '["KEEP","ALL","NONE"]');
       check('the clone 201 documents the optional staleness object (isStale nullable, reason enum) and the description says it is opt-in and never fails the clone', staleness?.properties?.isStale?.nullable === true && staleness?.properties?.reason?.enum?.includes('ASSESSMENT_FAILED') && /includeStaleness: true/.test(post.description) && /never fails the clone/.test(post.description));
       check('no Swagger `example` keyword was added (project convention)', !JSON.stringify(get).includes('"example"') && !JSON.stringify(post).includes('"example"'));
-      check('/docs/json serves it', (await app.inject({ method: 'GET', url: '/docs/json' })).body.includes('includeStaleness'));
+      check('/documentation/json serves it', (await app.inject({ method: 'GET', url: '/documentation/json' })).body.includes('includeStaleness'));
     }
   } finally {
     section('8. Cleanup and proof that nothing existing changed');

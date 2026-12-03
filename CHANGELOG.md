@@ -1,3 +1,8 @@
+## API documentation moved to /documentation
+- Swagger UI is now at `/documentation` and the OpenAPI document at `/documentation/json` (it was `/docs`; the old paths are gone). Still off outside development and test unless `ENABLE_API_DOCS=true` (audit finding B-7): set it on Render to publish the documentation.
+- The OpenAPI `servers` entry is now the relative `/`, so "Try it out" calls the host that serves the page and the session cookie from `POST /api/admin/login` is same-origin. Authentication is the `session_token` cookie (`cookieAuth`); there is no bearer token.
+- `test-api-docs.ts` now also checks the served UI, the OpenAPI document, the important routes, the security scheme on every protected operation, and that no secret appears in the documentation.
+
 ## Automatic substitution review (migration 20261102090000_add_consecutive_period_policy)
 - School policy for four consecutive periods: `GET/PUT /api/substitution-settings` (`ALLOW`, `PREFER_AVOID` default, `NEVER_ALLOW`); PREFER_AVOID now assigns a last resort automatically (it previously left the lesson OPEN); NEVER_ALLOW refuses automatic and manual assignment (`409 FOUR_CONSECUTIVE_NOT_ALLOWED`).
 - Publishing a version now reconciles and allocates its cover requests after the commit (`data.substitution` in the publish response); a request replacing an admin's manual assignment is held for review, never auto-filled.

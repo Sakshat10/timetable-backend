@@ -52,7 +52,7 @@ async function main(): Promise<void> {
   const newBefore = await newTableCounts();
   const worldA: World = await createWorld('M11VA');
   const worldB: World = await createWorld('M11VB');
-  const app = await buildApp({ env: { ...process.env, ENABLE_API_DOCS: 'true' } }); // the test reads /docs/json: docs are off by default in production (B-7)
+  const app = await buildApp({ env: { ...process.env, ENABLE_API_DOCS: 'true' } }); // the test reads /documentation/json: docs are off by default in production (B-7)
 
   const login = async (world: World): Promise<string> => {
     const email = `view-${world.code}@test.local`;
@@ -340,8 +340,8 @@ async function main(): Promise<void> {
       const data = op.responses['200'].content['application/json'].schema.properties.data.properties;
       check('the 200 body documents version, subject, grid (with times), periodTimes (source, changedSinceCapture), cells (lesson with lock and source) and totals', ['version', 'subject', 'grid', 'periodTimes', 'cells', 'totals'].every((k) => data[k]) && !!data.periodTimes.properties.changedSinceCapture && !!data.cells.items.properties.lesson.properties.isLocked && !!data.cells.items.properties.lesson.properties.source && !!data.grid.properties.periods.items.properties.startTime);
       check('the description explains the snapshot, UNAVAILABLE and current semantics', /UNAVAILABLE/.test(op.description) && /periodTimes=current/.test(op.description) && /changedSinceCapture/.test(op.description) && /heuristic/.test(op.description));
-      const docs = await app.inject({ method: 'GET', url: '/docs/json' });
-      check('/docs/json serves it', docs.statusCode === 200 && /getTimetableView/.test(docs.body));
+      const docs = await app.inject({ method: 'GET', url: '/documentation/json' });
+      check('/documentation/json serves it', docs.statusCode === 200 && /getTimetableView/.test(docs.body));
     }
 
     // =================================================================================================================

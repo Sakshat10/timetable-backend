@@ -316,7 +316,7 @@ async function main(): Promise<void> {
     // =================================================================================================================
     section('4. HTTP and Swagger');
     {
-      const app = await buildApp({ env: { ...process.env, ENABLE_API_DOCS: 'true' } }); // this section reads /docs/json: docs are off by default in production (B-7)
+      const app = await buildApp({ env: { ...process.env, ENABLE_API_DOCS: 'true' } }); // this section reads /documentation/json: docs are off by default in production (B-7)
       const passwordHash = await hashPassword('Api#Test-Pass-2030');
       const email = `cap-${Date.now()}@test.local`;
       await prisma.admin.update({ where: { id: world.adminId }, data: { email, passwordHash } });
@@ -357,8 +357,8 @@ async function main(): Promise<void> {
         check('Swagger: the run failure.code enum lists DRAFT_LIMIT_REACHED (16 codes)', codes.includes('DRAFT_LIMIT_REACHED') && codes.length === 16, `${codes.length}`);
         check('Swagger: POST documents the cap in its description and in the 409 response', /DRAFT_LIMIT_REACHED/.test(post.description) && /MAX_DRAFTS_PER_YEAR/.test(post.description) && /DRAFT_LIMIT_REACHED/.test(post.responses['409'].description));
         check('Swagger: POST documents 503 as queue full OR busy (BUSY) with a data envelope', /BUSY/.test(post.responses['503'].description) && !!post.responses['503'].content['application/json'].schema.properties.data);
-        const docs = await app.inject({ method: 'GET', url: '/docs/json' });
-        check('/docs/json serves the same documentation', docs.statusCode === 200 && /DRAFT_LIMIT_REACHED/.test(docs.body));
+        const docs = await app.inject({ method: 'GET', url: '/documentation/json' });
+        check('/documentation/json serves the same documentation', docs.statusCode === 200 && /DRAFT_LIMIT_REACHED/.test(docs.body));
       } finally {
         if (oldCap === undefined) delete process.env.MAX_DRAFTS_PER_YEAR; else process.env.MAX_DRAFTS_PER_YEAR = oldCap;
         await app.close();

@@ -104,8 +104,20 @@ function readBool(env: Record<string, string | undefined>, key: string, fallback
   throw new Error(`${key} must be true or false (got "${env[key]}")`);
 }
 
+/**
+ * The memory this process may really use: the container's limit when there is one, otherwise the installed memory.
+ * os.totalmem() reports the host (or the VM), NOT a container's memory limit: measured in Phase 5F in a Linux container started with a 1 GiB limit,
+ * os.totalmem() reported 3.8 GiB while process.constrainedMemory() reported 1 GiB. Planning solver slots from the host figure would start more solves than
+ * the container can hold, and the kernel then kills a solver process (SOLVER_CRASHED). With no limit constrainedMemory() is 0 or an enormous number, both
+ * of which leave the installed memory in force.
+ */
+export function effectiveMemoryBytes(installedBytes: number, constrainedBytes: number | undefined): number {
+  return constrainedBytes !== undefined && Number.isFinite(constrainedBytes) && constrainedBytes > 0 && constrainedBytes < installedBytes ? constrainedBytes : installedBytes;
+}
+
 export function currentResources(): RunnerResources {
-  return { cpuCount: Math.max(1, os.availableParallelism()), totalMemoryBytes: os.totalmem() };
+  const constrained = typeof process.constrainedMemory === 'function' ? process.constrainedMemory() : undefined;
+  return { cpuCount: Math.max(1, os.availableParallelism()), totalMemoryBytes: effectiveMemoryBytes(os.totalmem(), constrained) };
 }
 
 export function resolveRunnerConfig(

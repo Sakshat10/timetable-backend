@@ -1,4 +1,5 @@
 import { createLoginThrottle } from './login-throttle.js';
+import { createOwnerLoginThrottle } from './owner-login-throttle.js';
 import { createDistributedRateLimiter, ipIdentity } from './rate-limit.distributed.js';
 
 // The authentication rate limits that must hold across API instances (shared PostgreSQL counters, fail closed).
@@ -22,3 +23,19 @@ export const schoolCreationRateLimiter = createDistributedRateLimiter({
   windowMs: 24 * 60 * 60_000,
   identify: ipIdentity,
 });
+
+/** POST /admin/change-password: 10 attempts per ADMIN per 15 minutes (every request counts: each one tests a current password for a session holder), shared by all API instances. */
+export const passwordChangeRateLimiter = createDistributedRateLimiter({
+  name: 'password-change',
+  max: 10,
+  windowMs: 15 * 60_000,
+  identify: (request) => `admin:${request.admin?.id ?? 'anonymous'}`,
+});
+
+/**
+ * POST /platform/auth/login: the platform owner's own throttle, in its OWN counter namespaces ("owner-login-ip", "owner-login-account"). Unlike the school
+ * login it is strict: a request from an address past its limit (10 failed attempts per 15 minutes) is refused 429 BEFORE any password is verified, and the
+ * per-account delay is reserved atomically BEFORE verification. See owner-login-throttle.ts for the design, its trade-offs and its limits.
+ */
+export { OWNER_THROTTLE_SCOPE } from './owner-login-throttle.js';
+export const ownerLoginThrottle = createOwnerLoginThrottle();

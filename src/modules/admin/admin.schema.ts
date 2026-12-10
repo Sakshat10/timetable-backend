@@ -56,6 +56,16 @@ export const loginAdminSchema = z.object({
   password: z.string().min(1, 'Password is required').max(100, 'Password is too long'),
 });
 
+/** POST /api/admin/change-password: strict (unknown fields are a 400). The new password follows the same rules as every school password and must be typed twice. */
+export const changePasswordSchema = z
+  .strictObject({
+    currentPassword: z.string({ error: 'currentPassword is required' }).min(1, 'Current password is required').max(100, 'Current password is too long'),
+    newPassword: passwordSchema,
+    confirmPassword: z.string({ error: 'confirmPassword is required' }),
+  })
+  .refine((v) => v.newPassword === v.confirmPassword, { message: 'Passwords do not match', path: ['confirmPassword'] });
+
 export type RegisterAdminInput = z.infer<typeof registerAdminSchema>;
 export type CreateAdminInput = z.infer<typeof createAdminSchema>;
 export type LoginAdminInput = z.infer<typeof loginAdminSchema>;
+export type ChangePasswordInput = z.infer<typeof changePasswordSchema>;

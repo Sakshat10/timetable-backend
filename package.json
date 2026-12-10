@@ -13,7 +13,9 @@
     "prisma:studio": "prisma studio",
     "test": "echo \"Error: no test specified\" && exit 1",
     "postinstall": "prisma skills sync || exit 0",
-    "setup-token": "tsx src/cli/issue-setup-token.ts"
+    "setup-token": "tsx src/cli/issue-setup-token.ts",
+    "owner:create": "tsx src/cli/create-platform-owner.ts",
+    "owner:manage": "tsx src/cli/manage-platform-owners.ts"
   },
   "keywords": [],
   "author": "",

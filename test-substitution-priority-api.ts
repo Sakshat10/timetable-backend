@@ -1,7 +1,7 @@
 // Three-tier substitute prioritization (a teacher of the subject, any other free teacher, last resort: four consecutive periods): candidate selection, the server-side
 // re-check at assignment, confirmation, audit, and what must stay true (eligibility, availability, double-booking, isolation, the published timetable untouched).
 //   source <guard>/local_test_env.sh && npx tsx test-substitution-priority-api.ts
-import 'dotenv/config';
+import './test-fixtures/require-disposable-db.js'; // MUST stay the first import: it proves the disposable database (and switches dotenv off) before anything else can run
 import './test-fixtures/test-security-env.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { buildApp } from './src/app.js';

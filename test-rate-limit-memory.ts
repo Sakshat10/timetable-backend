@@ -9,7 +9,7 @@
 //   G  client identity is unchanged (IPv4, IPv4-mapped IPv6, IPv6 /64) and TRUST_PROXY spoofing still does not help
 //
 // Run with   NODE_ENV=production npx tsx test-rate-limit-memory.ts
-import 'dotenv/config';
+import './test-fixtures/require-no-database.js'; // MUST stay the first import: this test never reaches a database (DATABASE_URL becomes a closed loopback address; no .env is loaded)
 import Fastify from 'fastify';
 import { buildApp } from './src/app.js';
 import { resolveMemoryStoreSettings } from './src/config/rate-limit.js';

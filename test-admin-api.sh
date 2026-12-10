@@ -3,7 +3,8 @@
 echo "=== Testing Admin Authentication API ==="
 echo ""
 
-BASE_URL="${BASE_URL:-http://localhost:4000}"  # BASE_URL overrides the port (never run these against a server you did not start)
+BASE_URL="${BASE_URL:-http://localhost:4010}"  # the disposable e2e backend only (never 4000, the developer's own server)
+. "$(dirname "$0")/test-fixtures/require-e2e-server.sh" "$BASE_URL"  # GUARD: refuses (exit 2) unless this is the disposable e2e backend; must stay before the first request
 COOKIES_FILE=$(mktemp)
 
 # Cleanup function

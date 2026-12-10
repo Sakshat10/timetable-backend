@@ -25,6 +25,7 @@
 set -uo pipefail
 
 BASE_URL="${BASE_URL:-http://localhost:4010}"   # the disposable e2e backend; never 4000
+. "$(dirname "$0")/test-fixtures/require-e2e-server.sh" "$BASE_URL"  # GUARD: refuses (exit 2) unless this is the disposable e2e backend; must stay before the first request
 FAIL_FAST="${FAIL_FAST:-1}"
 PATCH_RACE_ROUNDS="${PATCH_RACE_ROUNDS:-4}"
 

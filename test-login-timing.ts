@@ -1,6 +1,7 @@
 // B-2: login for an UNKNOWN email must cost the same PBKDF2 work as a wrong password, and return the identical 401.
 // Uses AdminService with a stub database (no queries). Run through e2e.sh exec (the service module imports the database config):
 //   bash e2e/dashboard/e2e.sh exec npx tsx test-login-timing.ts
+import './test-fixtures/require-no-database.js'; // MUST stay the first import: this test never reaches a database (DATABASE_URL becomes a closed loopback address; no .env is loaded)
 import { type PrismaClient } from '@prisma/client';
 import { AdminService } from './src/modules/admin/admin.service.js';
 import { hashPassword, verifyAgainstDummyHash } from './src/utils/password.js';
@@ -32,7 +33,7 @@ async function main(): Promise<void> {
       findUnique: async (args: { where: { schoolId_email: { email: string } } }) => {
         lookups++;
         return args.where.schoolId_email.email === 'known@example.com'
-          ? { id: 'a', schoolId: 's', name: 'N', email: 'known@example.com', passwordHash: realHash, school: {} }
+          ? { id: 'a', schoolId: 's', name: 'N', email: 'known@example.com', passwordHash: realHash, school: { status: 'ACTIVE' } } // an ACTIVE school: access control fails closed for a school record without a status
           : null;
       },
     },

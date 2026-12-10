@@ -3,6 +3,7 @@
 // Checks Secure, SameSite, HttpOnly and Path on the cookie that login SETS and the cookie that logout CLEARS, and that logout really ends the session.
 // Database: only the disposable e2e database, only through e2e.sh exec. Creates one school + admin and deletes it again.
 //   bash e2e/dashboard/e2e.sh exec npx tsx test-session-cookie-flow.ts
+import './test-fixtures/require-disposable-db.js'; // MUST stay the first import: it proves the disposable database (and switches dotenv off) before anything else can run
 import { buildApp } from './src/app.js';
 import prisma from './src/config/database.js';
 import { hashPassword } from './src/utils/password.js';

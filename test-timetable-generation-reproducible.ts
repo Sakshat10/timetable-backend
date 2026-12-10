@@ -5,7 +5,9 @@
 //   B  through the real runner: the clock is jumped by a chosen amount between "run started" and "solver options built"
 //   C  the real Python solver end to end with different amounts of preceding time
 //   D  what the budgets mean together: deterministic limit, overall deadline, watchdog, termination
-import 'dotenv/config'; // first: the database pool is created when a module imports src/config/database.ts
+// WRITES TO A DATABASE (generation-run rows): it refuses to run unless DATABASE_URL is the approved disposable local database (see test-fixtures/disposable-db-guard.ts).
+// Run it only through:  E2E_NODE_ENV=production bash e2e/dashboard/e2e.sh exec npx tsx test-timetable-generation-reproducible.ts
+import './test-fixtures/require-disposable-db.js'; // MUST stay the first import: it runs before dotenv and before any database pool is created
 import { performance } from 'node:perf_hooks';
 import { spawnSync } from 'node:child_process';
 import { GenerationRunner } from './src/modules/timetable-generation/timetable-generation.runner.js';
@@ -202,7 +204,8 @@ async function main(): Promise<void> {
   } finally {
     section('E. Cleanup and proof that nothing existing changed');
     for (const r of runners) { try { await r.stop(5); } catch { /* already stopped */ } }
-    await prisma.$executeRaw`UPDATE "timetable_generation_runs" SET "status" = 'FAILED'::"TimetableRunStatus", "failureCode" = 'NOT_READY', "finishedAt" = now() WHERE "status" IN ('QUEUED','RUNNING')`;
+    // only THIS test's own school: never another school's runs
+    await prisma.$executeRaw`UPDATE "timetable_generation_runs" SET "status" = 'FAILED'::"TimetableRunStatus", "failureCode" = 'NOT_READY', "finishedAt" = now() WHERE "schoolId" = ${world.schoolId} AND "status" IN ('QUEUED','RUNNING')`;
     check('exactly the one test school was deleted (cascade)', (await destroyWorld(world)) === 1);
     check('the new tables are back to their starting counts', JSON.stringify(await newTableCounts()) === JSON.stringify(newBefore));
     const after = await fingerprint();

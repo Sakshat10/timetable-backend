@@ -6,7 +6,6 @@
 //   D  the decision itself is the Phase 7D helper, unchanged: its answers still map one to one
 //
 // Run with   NODE_ENV=production npx tsx test-timetable-version-staleness-core.ts
-import 'dotenv/config';
 import { cloneBodySchema, listVersionsQuerySchema } from './src/modules/timetable-version/timetable-version.schema.js';
 import { assessmentFailed, fromAssessment, groupByInputHash, spreadByHash, unusableSnapshot, type StalenessInfo } from './src/modules/timetable-version/timetable-version.staleness-core.js';
 import { assessStaleness } from './src/modules/timetable-version/timetable-version.edit-core.js';

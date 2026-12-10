@@ -7,7 +7,7 @@
 //   E  the persist error is never retried as a transient database error
 //
 // Run with   NODE_ENV=production npx tsx test-timetable-draft-cap-core.ts
-import 'dotenv/config'; // first: some imported modules create the database pool
+import './test-fixtures/require-no-database.js'; // MUST stay the first import: this test never reaches a database (DATABASE_URL becomes a closed loopback address; no .env is loaded)
 import { DEFAULT_MAX_DRAFTS_PER_YEAR, DRAFT_SLOT_LOCK_NAMESPACE, slotsExhausted, type DraftSlotPurpose } from './src/modules/timetable-generation/timetable-generation.draft-slots.js';
 import { FAILURE_CODES } from './src/modules/timetable-generation/timetable-generation.contracts.js';
 import { FAILURE_CODES as SCHEMA_CODES } from './src/modules/timetable-generation/timetable-generation.schema.js';

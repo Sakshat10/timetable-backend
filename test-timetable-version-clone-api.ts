@@ -11,7 +11,7 @@
 //   9  cleanup and proof that nothing existing changed
 //
 // Run with   NODE_ENV=production npx tsx test-timetable-version-clone-api.ts
-import 'dotenv/config'; // first: the database pool is created when a module imports src/config/database.ts
+import './test-fixtures/require-disposable-db.js'; // MUST stay the first import: it proves the disposable database (and switches dotenv off) before anything else can run
 import './test-fixtures/test-security-env.js'; // a test-only COOKIE_SECRET (production mode refuses the placeholder in .env)
 import { createHash, randomUUID } from 'node:crypto';
 import { PrismaPg } from '@prisma/adapter-pg';

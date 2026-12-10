@@ -44,13 +44,20 @@ export interface Queryable {
   query: (text: string) => Promise<{ rows: Array<Record<string, unknown>> }>;
 }
 
-/** Proves, from the server's own answers, that the live connection is the disposable database. Throws otherwise. */
-export async function assertDisposableIdentity(client: Queryable): Promise<void> {
-  const who = await client.query(`SELECT current_database() AS db, coalesce(host(inet_server_addr()), 'socket') AS addr, shobj_description((SELECT oid FROM pg_database WHERE datname = current_database()), 'pg_database') AS marker`);
-  const row = who.rows[0] as { db: string; addr: string; marker: string | null } | undefined;
+/** The one question asked of the server to prove it is the disposable database (shared by the async check below and the synchronous one in test-fixtures/disposable-db-guard.ts). */
+export const IDENTITY_SQL = `SELECT current_database() AS db, coalesce(host(inet_server_addr()), 'socket') AS addr, shobj_description((SELECT oid FROM pg_database WHERE datname = current_database()), 'pg_database') AS marker`;
+
+/** Pure. Throws unless the server's answer to IDENTITY_SQL is the disposable database on this machine, carrying the marker. */
+export function assertIdentityRow(row: { db: string; addr: string; marker: string | null } | undefined): void {
   if (!row || row.db !== E2E_DB_NAME) throw new Error('E2E GUARD: the connected database is not the disposable e2e database.');
   if (!['127.0.0.1', '::1', 'socket'].includes(row.addr)) throw new Error('E2E GUARD: the database server is not on this machine.');
   if (row.marker !== E2E_DB_MARKER) throw new Error('E2E GUARD: the database does not carry the disposable-database marker (created by "e2e.sh create").');
+}
+
+/** Proves, from the server's own answers, that the live connection is the disposable database. Throws otherwise. */
+export async function assertDisposableIdentity(client: Queryable): Promise<void> {
+  const who = await client.query(IDENTITY_SQL);
+  assertIdentityRow(who.rows[0] as { db: string; addr: string; marker: string | null } | undefined);
 }
 
 /** The port the backend under test must use. Never 4000 (the developer's own server). */

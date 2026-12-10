@@ -1,7 +1,7 @@
 // Module 11 - Phase 7C / 7D: the HTTP API for reviewing, editing, locking, validating and publishing timetable versions.
 // buildApp() + app.inject() (real routes, real auth middleware, real sessions from the production login service), real database,
 // real generation pipeline (and real Python for the end-to-end flow). Test schools only; cleaned up at the end.
-import 'dotenv/config'; // first: the database pool is created when a module imports src/config/database.ts
+import './test-fixtures/require-disposable-db.js'; // MUST stay the first import: it proves the disposable database (and switches dotenv off) before anything else can run
 import './test-fixtures/test-security-env.js'; // a test-only COOKIE_SECRET (production mode refuses the placeholder in .env)
 import { spawnSync } from 'node:child_process';
 import { buildApp } from './src/app.js';

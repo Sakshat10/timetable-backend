@@ -1,7 +1,7 @@
 // The REAL server entry point (src/server.ts) as a child process: it serves, and on SIGTERM / SIGINT it stops accepting connections, stops the runner,
 // closes the database pool and exits 0 promptly; a second signal is harmless; the port is released.
 // Run: bash e2e/dashboard/e2e.sh exec npx tsx test-server-shutdown.ts   (disposable database only; the generation runner is disabled for the child)
-import 'dotenv/config';
+import './test-fixtures/require-disposable-db.js'; // MUST stay the first import: it proves the disposable database (and switches dotenv off) before anything else can run
 import './test-fixtures/test-security-env.js';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createConnection } from 'node:net';

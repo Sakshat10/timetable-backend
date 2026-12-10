@@ -179,6 +179,8 @@ cmd_stop() {
   say "backend on $API_PORT stopped"
 }
 
+# The deprecated public POST /api/schools is closed by default outside development/test (fail closed). Several suites exercise it under a production-like NODE_ENV,
+# so this DISPOSABLE harness enables it explicitly; test-public-school-registration.ts builds its own apps with their own settings and does not depend on this.
 cmd_exec() {
   [ $# -gt 0 ] || die "usage: e2e.sh exec <command...>"
   guard_target; server_reachable; assert_identity
@@ -187,6 +189,7 @@ cmd_exec() {
       DATABASE_URL="$DATABASE_URL" DOTENV_CONFIG_PATH="/nonexistent/e2e-dotenv-disabled" DOTENV_CONFIG_QUIET="true" \
       NODE_ENV="${E2E_NODE_ENV:-test}" PORT="$API_PORT" HOST="127.0.0.1" FRONTEND_URL="${E2E_FRONTEND_URL:-http://localhost:5173}" \
       COOKIE_SECRET="$COOKIE_SECRET" LOG_LEVEL="${E2E_LOG_LEVEL:-warn}" SOLVER_WORKERS="2" BASE_URL="http://127.0.0.1:${API_PORT}" \
+      PUBLIC_SCHOOL_REGISTRATION="${E2E_PUBLIC_SCHOOL_REGISTRATION:-enabled}" \
       "$@" )
 }
 

@@ -1,6 +1,6 @@
 // Automatic substitution after a REAL publish: real generation pipeline (scripted solver), real POST /timetable-versions/:id/publish, real cover lifecycle.
 //   source <guard>/local_test_env.sh && npx tsx test-auto-substitution-publish-api.ts
-import 'dotenv/config';
+import './test-fixtures/require-disposable-db.js'; // MUST stay the first import: it proves the disposable database (and switches dotenv off) before anything else can run
 import './test-fixtures/test-security-env.js';
 import { createHash } from 'node:crypto';
 import { buildApp } from './src/app.js';

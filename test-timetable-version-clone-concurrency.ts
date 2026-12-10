@@ -11,7 +11,7 @@
 // clones on a remote database wait instead of answering 503 BUSY (BUSY itself is tested in the API suite).
 //
 // Run with   NODE_ENV=production npx tsx test-timetable-version-clone-concurrency.ts
-import 'dotenv/config'; // first: the database pool is created when a module imports src/config/database.ts
+import './test-fixtures/require-disposable-db.js'; // MUST stay the first import: it proves the disposable database (and switches dotenv off) before anything else can run
 import { randomInt, randomUUID } from 'node:crypto';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '@prisma/client';

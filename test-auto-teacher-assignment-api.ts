@@ -1,7 +1,7 @@
 // Optional explicit teacher assignments: readiness, REAL generation (Python CP-SAT), validation and publishing with automatically chosen teachers,
 // plus DELETE /api/teacher-subjects/:id. buildApp() + app.inject(), real database (disposable local one only), test schools only.
 //   source <guard>/local_test_env.sh && npx tsx test-auto-teacher-assignment-api.ts
-import 'dotenv/config';
+import './test-fixtures/require-disposable-db.js'; // MUST stay the first import: it proves the disposable database (and switches dotenv off) before anything else can run
 import './test-fixtures/test-security-env.js';
 import { buildApp } from './src/app.js';
 import { adminService } from './src/modules/admin/admin.service.js';

@@ -1,7 +1,7 @@
 // Teacher-subject gradeScope (SELECTED_GRADES | ALL_GRADES): HTTP + database behaviour.
 // buildApp() + app.inject() (real routes, auth, sessions), real database, test schools only (cleaned up at the end).
 // MUST run against the disposable local database:   source <guard>/local_test_env.sh && npx tsx test-teacher-grade-scope-api.ts
-import 'dotenv/config';
+import './test-fixtures/require-disposable-db.js'; // MUST stay the first import: it proves the disposable database (and switches dotenv off) before anything else can run
 import './test-fixtures/test-security-env.js';
 import { buildApp } from './src/app.js';
 import { adminService } from './src/modules/admin/admin.service.js';

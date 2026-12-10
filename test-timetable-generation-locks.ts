@@ -5,7 +5,7 @@
 //   source untouched, new draft valid and publishable)   5 real CP-SAT with locks   6 conflicting locks -> clear failures, no partial version
 //   7 the solver / baseline outcome matrix through the runner   8 consistency of the frozen snapshot under concurrent edits   9 crash recovery
 //   10 compatibility of the plain (no-lock) path   11 Swagger   12 cleanup and integrity
-import 'dotenv/config'; // first: the database pool is created when a module imports src/config/database.ts
+import './test-fixtures/require-disposable-db.js'; // MUST stay the first import: it proves the disposable database (and switches dotenv off) before anything else can run
 import './test-fixtures/test-security-env.js'; // a test-only COOKIE_SECRET (production mode refuses the placeholder in .env)
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';

@@ -3,7 +3,8 @@
 # Quick Academic Year API test using existing school/admin
 # Run after ensuring you have a valid session
 
-BASE_URL="http://localhost:4000"
+BASE_URL="${BASE_URL:-http://localhost:4010}"  # the disposable e2e backend only (never 4000, the developer's own server)
+. "$(dirname "$0")/test-fixtures/require-e2e-server.sh" "$BASE_URL"  # GUARD: refuses (exit 2) unless this is the disposable e2e backend; must stay before the first request
 
 echo "=== Quick Academic Year API Test ==="
 echo ""

@@ -4,7 +4,7 @@
 // Deterministic (no timing luck): the activation is held open on purpose, so the request must (1) WAIT for it instead of writing, (2) be refused with 400 once
 // the year is ACTIVE, and (3) leave the data exactly as it was. Before the fix every case answered 200 immediately and changed an ACTIVE year.
 // Run: E2E_NODE_ENV=production bash e2e/dashboard/e2e.sh exec npx tsx test-draft-guard-race.ts   (disposable database only)
-import 'dotenv/config';
+import './test-fixtures/require-disposable-db.js'; // MUST stay the first import: it proves the disposable database (and switches dotenv off) before anything else can run
 import './test-fixtures/test-security-env.js';
 import { randomUUID } from 'node:crypto';
 import { buildApp } from './src/app.js';

@@ -1,6 +1,6 @@
 // Automatic substitution REVIEW suite: the four-consecutive-periods policy, absence edit/cancel lifecycle, idempotency, the event feed cursor, concurrency and isolation.
 //   source <guard>/local_test_env.sh && npx tsx test-auto-substitution-review-api.ts
-import 'dotenv/config';
+import './test-fixtures/require-disposable-db.js'; // MUST stay the first import: it proves the disposable database (and switches dotenv off) before anything else can run
 import './test-fixtures/test-security-env.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { buildApp } from './src/app.js';

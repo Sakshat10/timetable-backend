@@ -5,7 +5,7 @@
 //   D  stop() is bounded by its grace period even if the database call of a dispatch pass hangs
 //   E  the persisted version belongs to the run's school and year, never to anything the solver says
 // Run: bash e2e/dashboard/e2e.sh exec npx tsx test-generation-runner-security.ts   (disposable database only)
-import 'dotenv/config';
+import './test-fixtures/require-disposable-db.js'; // MUST stay the first import: it proves the disposable database (and switches dotenv off) before anything else can run
 import { GenerationRunner } from './src/modules/timetable-generation/timetable-generation.runner.js';
 import { RunRepository, type RunRecord } from './src/modules/timetable-generation/timetable-generation.run-repository.js';
 import { DEFAULT_TIME_POLICY } from './src/modules/timetable-generation/timetable-generation.time-policy.js';

@@ -1,7 +1,7 @@
 // Limits on expensive operations (shared PostgreSQL counters): generation 6/school + 3/admin per 10 min, feasibility 30/school per 5 min, auto-assign 20/school
 // per 5 min, clone 10/school per 10 min, bulk and curriculum writes 30/school per 5 min. Reserve-then-refund, identity from the verified session, fail closed.
 // Run: E2E_NODE_ENV=production bash e2e/dashboard/e2e.sh exec npx tsx test-operation-limits.ts   (disposable database only)
-import 'dotenv/config';
+import './test-fixtures/require-disposable-db.js'; // MUST stay the first import: it proves the disposable database (and switches dotenv off) before anything else can run
 import './test-fixtures/test-security-env.js';
 import Fastify from 'fastify';
 import { buildApp } from './src/app.js';

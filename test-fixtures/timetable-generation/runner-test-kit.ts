@@ -1,6 +1,8 @@
 // Shared kit for the Phase 5 runner tests: real-PostgreSQL seeding, a scripted solver, cleanup with proof.
 // Test code only; nothing in the application imports this file.
-import 'dotenv/config';
+// BACKSTOP: every script that uses this kit also imports the guard itself, as its first import (test-disposable-db-coverage.ts enforces it). This import makes the kit
+// refuse to load on its own if a script ever forgets: the kit creates the database pool the moment it is loaded. The guard is a module, so it runs once per process.
+import '../require-disposable-db.js';
 import { randomUUID } from 'node:crypto';
 import type { PrismaClient } from '@prisma/client';
 import rawPrismaClient from '../../src/config/database.js';

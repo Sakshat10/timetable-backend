@@ -4,7 +4,7 @@
 // Covers: (1) the schema/migration guard that fails with a clear message instead of a mysterious 500, (2) the error handler's server-side
 // diagnostics and its generic client response, (3) the endpoint's success, validation, conflict and authorization responses.
 // MUST run against the disposable local database:   source <guard>/local_test_env.sh && npx tsx test-teacher-subject-create-api.ts
-import 'dotenv/config';
+import './test-fixtures/require-disposable-db.js'; // MUST stay the first import: it proves the disposable database (and switches dotenv off) before anything else can run
 import './test-fixtures/test-security-env.js';
 import { readdirSync } from 'node:fs';
 import { Prisma } from '@prisma/client';

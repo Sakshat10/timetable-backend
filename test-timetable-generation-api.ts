@@ -4,7 +4,7 @@
 // by the production login service, real Zod/Swagger wiring). Runners are created by the tests and registered through the same
 // handle server.ts uses, so "the runner is triggered" is observed on the real seam. Everything is created under test schools
 // and removed at the end; the proof compares all pre-existing tables with their starting fingerprints.
-import 'dotenv/config'; // first: the database pool is created when a module imports src/config/database.ts
+import './test-fixtures/require-disposable-db.js'; // MUST stay the first import: it proves the disposable database (and switches dotenv off) before anything else can run
 import './test-fixtures/test-security-env.js'; // a test-only COOKIE_SECRET (production mode refuses the placeholder in .env)
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';

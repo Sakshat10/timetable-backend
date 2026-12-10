@@ -9,7 +9,9 @@
 //   READY_FILE      written (with the pid) when the process reached its HOLD_AT point
 //   READY_DELAY_MS  extra wait after a "solver:running" hold point is reached (default 1500)
 //   SIGTERM         triggers a graceful runner.stop() and exit code 0
-import 'dotenv/config';
+// A worker CLAIMS AND UPDATES generation runs. It refuses to start unless DATABASE_URL (inherited from the guarded test that spawns it) is the approved disposable
+// local database; the check is synchronous and opens no connection, so it cannot disturb the timing of the crash tests. It must stay the first import.
+import '../require-disposable-url.js';
 import { writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';

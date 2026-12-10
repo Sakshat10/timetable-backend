@@ -3,6 +3,7 @@
 //      (3) a session deleted concurrently (logout racing validation) is an invalid session, not a P2025 500.
 // No database queries: the app is built in memory and the session lookups use a stub. Run through e2e.sh exec:
 //   bash e2e/dashboard/e2e.sh exec npx tsx test-error-handling.ts
+import './test-fixtures/require-no-database.js'; // MUST stay the first import: this test never reaches a database (DATABASE_URL becomes a closed loopback address; no .env is loaded)
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { buildApp } from './src/app.js';
 import { AdminService, adminService } from './src/modules/admin/admin.service.js';
@@ -85,7 +86,7 @@ async function main(): Promise<void> {
   {
     const future = new Date(Date.now() + 3_600_000);
     const past = new Date(Date.now() - 3_600_000);
-    const admin = { id: 'a', schoolId: 's', email: 'e@x.com', name: 'N', passwordHash: 'h', school: {} };
+    const admin = { id: 'a', schoolId: 's', email: 'e@x.com', name: 'N', passwordHash: 'h', school: { status: 'ACTIVE' } }; // an ACTIVE school: access control fails closed for a school record without a status
     // Behaves like PostgreSQL: update/delete of a row that is already gone throw P2025; updateMany/deleteMany report count 0.
     const makeDb = (expiresAt: Date, rowStillThere: boolean): PrismaClient => ({
       adminSession: {

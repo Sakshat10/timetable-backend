@@ -17,7 +17,7 @@
 // tokens); the 17 pre-existing tables are fingerprinted before and after. Nothing else is written.
 //
 // Run with   NODE_ENV=production npx tsx test-admin-bootstrap.ts
-import 'dotenv/config';
+import './test-fixtures/require-disposable-db.js'; // MUST stay the first import: it proves the disposable database (and switches dotenv off) before anything else can run
 import './test-fixtures/test-security-env.js'; // a test-only COOKIE_SECRET (production mode refuses the placeholder in .env)
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -417,7 +417,7 @@ async function main(): Promise<void> {
       everyToken.push(printed);
       const dbUrl = new URL(process.env.DATABASE_URL!);
       const everything = cli.stdout + cli.stderr;
-      check('nothing the command prints contains the database URL, host, user or password, and stderr never contains the token', !everything.includes(dbUrl.hostname) && !everything.includes(decodeURIComponent(dbUrl.password)) && !everything.includes(dbUrl.username) && !cli.stderr.includes(printed));
+      check('nothing the command prints contains the database URL, host, user or password, and stderr never contains the token', !everything.includes(dbUrl.hostname) && (dbUrl.password === '' || !everything.includes(decodeURIComponent(dbUrl.password))) /* the disposable database has no password; an empty string is trivially "included" in any text */ && !everything.includes(dbUrl.username) && !cli.stderr.includes(printed), `host:${everything.includes(dbUrl.hostname)} password:${dbUrl.password !== '' && everything.includes(decodeURIComponent(dbUrl.password))} user:${everything.includes(dbUrl.username)} token:${cli.stderr.includes(printed)}`);
       check('the printed token is stored only as a hash, expires in ~6 hours, and registers the first admin (201)', (await tokenRow(M.id))?.tokenHash === sha256(printed) && Math.abs((await tokenRow(M.id))!.expiresAt.getTime() - Date.now() - 6 * 3_600_000) < 120_000 && (await register(M.id, printed, { email: 'm-owner@bootstrap.test' })).status === 201);
       const N = await createSchool('N');
       everyToken.push(N.token);
@@ -426,6 +426,22 @@ async function main(): Promise<void> {
       check('THE COMMAND with a wrong confirmation: exit 3, NOTHING on stdout, and the school\'s token is unchanged', refusedRun.status === 3 && refusedRun.stdout === '' && /does not match/.test(refusedRun.stderr) && (await tokenRow(N.id))?.tokenHash === nBefore?.tokenHash);
       const adminRun = run(['--school-id', M.id, '--confirm-code', confirm(M)]);
       check('THE COMMAND for a school that already has an admin: exit 3, nothing printed on stdout, refusal explains POST /api/admins', adminRun.status === 3 && adminRun.stdout === '' && /already has an administrator/.test(adminRun.stderr) && /POST \/api\/admins/.test(adminRun.stderr));
+      // CANARY PASSWORD. The disposable database has NO password, so the earlier host/user/password check proves nothing about password leakage: an empty password is trivially "not in the output".
+      // Here the command is run with database URLs that carry a distinctive, NON-EMPTY password (a canary), and everything it prints is searched for that canary, on the refusal path,
+      // and on the connection-failure path (the place where an error printer is most likely to echo the connection string).
+      const CANARY = `Canary-${createHash('sha256').update(`${Date.now()}-${process.pid}`).digest('hex').slice(0, 18)}-Zq7`;
+      const urlWithCanary = (base: string): string => { const u = new URL(base); u.password = CANARY; return u.toString(); };
+      const leaksCanary = (text: string): boolean => text.includes(CANARY) || text.includes(encodeURIComponent(CANARY));
+      check('control: the canary detector finds a canary in text, plain or URL-encoded, and nothing else (so the checks below cannot pass vacuously)', CANARY.length >= 20 && leaksCanary(`x ${CANARY} y`) && leaksCanary(`x ${encodeURIComponent(CANARY)} y`) && !leaksCanary('nothing to see') && new URL(urlWithCanary(process.env.DATABASE_URL!)).password === CANARY);
+      const runCanary = (url: string, args: string[]) => spawnSync(process.execPath, ['--import', 'tsx', 'src/cli/issue-setup-token.ts', ...args], { cwd: path.resolve('.'), encoding: 'utf8', env: { ...process.env, DATABASE_URL: url }, timeout: 90_000 });
+      // (1) the disposable database with a canary password: a local trust-authenticated server accepts any password, so this reaches the refusal path (school M has registered its admin by now, so the command refuses: exit 3);
+      //     a server that checks passwords would reach the failure path (exit 1). Either way nothing printed may hold the password.
+      const canaryDb = runCanary(urlWithCanary(process.env.DATABASE_URL!), ['--school-id', M.id, '--confirm-code', confirm(M)]);
+      // (2) a closed loopback port: the connection FAILS (nothing listens on port 9), which is the error path
+      const canaryDead = runCanary(urlWithCanary('postgresql://nobody@127.0.0.1:9/no_database_for_this_test'), ['--school-id', M.id, '--confirm-code', confirm(M)]);
+      check('with a NON-EMPTY database password, nothing the command prints (refusal path, failure path) contains it: stdout and stderr, plain or URL-encoded',
+        !leaksCanary(canaryDb.stdout + canaryDb.stderr) && !leaksCanary(canaryDead.stdout + canaryDead.stderr) && (canaryDb.status === 3 || canaryDb.status === 1) && canaryDead.status === 1 && /Unexpected failure/.test(canaryDead.stderr),
+        `refusal-path exit=${canaryDb.status} failure-path exit=${canaryDead.status} out1=${canaryDb.stderr.slice(0, 120)} out2=${canaryDead.stderr.slice(0, 120)}`);
       const unknownRun = run(['--school-id', '00000000-0000-4000-8000-000000000000', '--confirm-code', 'X']);
       check('THE COMMAND for an unknown school: exit 3, nothing on stdout', unknownRun.status === 3 && unknownRun.stdout === '' && /No school has that id/.test(unknownRun.stderr));
     }

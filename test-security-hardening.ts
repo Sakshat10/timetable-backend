@@ -8,7 +8,7 @@
 //   E  through the REAL buildApp(): startup failures, request.ip with spoofed and trusted forwarding headers, limits keyed on the real client
 //
 // Run with   NODE_ENV=production npx tsx test-security-hardening.ts
-import 'dotenv/config';
+import './test-fixtures/require-no-database.js'; // MUST stay the first import: this test never reaches a database (DATABASE_URL becomes a closed loopback address; no .env is loaded)
 import { type FastifyInstance } from 'fastify';
 import { buildApp } from './src/app.js';
 import { isRelaxedEnvironment, parseTrustProxy, resolveCookieSecret, toFastifyTrustProxy } from './src/config/security.js';

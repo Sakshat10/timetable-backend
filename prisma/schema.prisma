@@ -12,6 +12,50 @@ enum SchoolType {
   CUSTOM
 }
 
+// The account state of a school, SEPARATE from its subscription. SUSPENDED blocks every school session at once, whatever the subscription says; no school data is deleted.
+enum SchoolStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+enum SubscriptionStatus {
+  TRIAL
+  ACTIVE
+  EXPIRED
+  CANCELLED
+  SUSPENDED
+}
+
+enum AuditActorType {
+  PLATFORM_OWNER
+  SCHOOL_ADMIN
+  SYSTEM
+}
+
+enum PlatformAuditAction {
+  SCHOOL_CREATED
+  SCHOOL_ADMIN_CREATED
+  TEMP_CREDENTIALS_ISSUED
+  SUBSCRIPTION_INITIALIZED
+  ADMIN_PASSWORD_CHANGED
+  SCHOOL_SUSPENDED
+  SCHOOL_REACTIVATED
+  SUBSCRIPTION_UPDATED
+  SUBSCRIPTION_EXTENDED
+  ADMIN_DEACTIVATED
+  ADMIN_REACTIVATED
+  ADMIN_PASSWORD_RESET
+  OWNER_LOGIN_SUCCEEDED
+  OWNER_LOGIN_FAILED
+  OWNER_LOGOUT
+  OWNER_CREATED
+  OWNER_PASSWORD_CHANGED
+  OWNER_PASSWORD_RECOVERED
+  OWNER_DEACTIVATED
+  OWNER_REACTIVATED
+  OWNER_SESSIONS_REVOKED
+}
+
 enum AcademicYearStatus {
   DRAFT
   ACTIVE
@@ -53,8 +97,11 @@ model School {
   // Migration 20261102090000. How a SUBSTITUTE (cover) may be given four or more consecutive teaching periods. It only judges the run a cover would join; it
   // changes nothing about the normal timetable's own constraints and is not a weekly workload limit.
   consecutivePeriodPolicy ConsecutivePeriodPolicy @default(PREFER_AVOID)
+  // Migration 20261207090000. Existing schools are ACTIVE. Changed only by the platform owner (the suspension API is a later phase).
+  status SchoolStatus @default(ACTIVE)
 
   admins        Admin[]
+  subscription  SchoolSubscription?
   academicYears AcademicYear[]
   teachers      Teacher[]
   subjects      Subject[]
@@ -80,6 +127,11 @@ model Admin {
   name         String
   email        String
   passwordHash String
+  // Migration 20261207090000. isActive=false disables the account (its sessions stop working). mustChangePassword=true (a temporary password issued by the platform
+  // owner) restricts the session to the password-change flow until the password is changed. Existing admins: active, no forced change.
+  isActive           Boolean   @default(true)
+  mustChangePassword Boolean   @default(false)
+  passwordChangedAt  DateTime? @db.Timestamptz(3)
 
   school   School         @relation(fields: [schoolId], references: [id], onDelete: Cascade)
   sessions AdminSession[]
@@ -142,6 +194,92 @@ model AdminSession {
   @@index([sessionToken])
   @@index([adminId])
   @@map("admin_sessions")
+}
+
+// The platform owner: the operator of the whole SaaS. A completely separate identity from Admin (a school administrator): its own tables, its
+// own session cookie, its own routes (/api/platform/*). Admin is NOT given a role and Admin.schoolId stays required. There is no HTTP endpoint that
+// creates an owner: the operator-run CLI (npm run owner:create) is the only way. Email is stored normalized (lowercase). The CHECK constraints are
+// in the migration SQL (Prisma cannot express them).
+model PlatformOwner {
+  id           String    @id @default(uuid())
+  email        String    @unique
+  name         String
+  passwordHash String
+  isActive     Boolean   @default(true)
+  lastLoginAt  DateTime? @db.Timestamptz(3)
+
+  // true while the owner holds a TEMPORARY password (issued by the operator recovery CLI): the session may only change the password (and read /me, log out)
+  mustChangePassword Boolean   @default(false)
+  passwordChangedAt  DateTime? @db.Timestamptz(3)
+
+  sessions PlatformOwnerSession[]
+
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  @@map("platform_owners")
+}
+
+// A platform-owner login. Same pattern as AdminSession, but only the SHA-256 hash of the random token is stored (tokenHash), the lifetime is
+// short (8 hours, absolute) and logout REVOKES the row (revokedAt) instead of deleting it.
+model PlatformOwnerSession {
+  id         String    @id @default(uuid())
+  ownerId    String
+  tokenHash  String    @unique
+  expiresAt  DateTime  @db.Timestamptz(3)
+  revokedAt  DateTime? @db.Timestamptz(3)
+  lastUsedAt DateTime  @default(now()) @db.Timestamptz(3)
+
+  owner PlatformOwner @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([ownerId])
+  @@index([expiresAt])
+  @@map("platform_owner_sessions")
+}
+
+// The subscription of a school (one row per school). SEPARATE from School.status. A school WITHOUT a row (every school that existed before this migration, and any
+// school created by the deprecated public route) is unmetered and keeps access. Dates are calendar dates (UTC); access lasts through endDate (plus the configured
+// grace days), judged at every request, so expiry needs no scheduled job. The CHECK constraints are in the migration SQL.
+model SchoolSubscription {
+  id        String             @id @default(uuid())
+  schoolId  String             @unique
+  plan      String
+  status    SubscriptionStatus
+  startDate DateTime           @db.Date
+  endDate   DateTime           @db.Date
+
+  school School @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  @@index([status])
+  @@index([endDate])
+  @@map("school_subscriptions")
+}
+
+// Append-only audit trail of platform-level events (school creation, credential issue, subscription, password changes). actorId/schoolId are plain ids WITHOUT
+// foreign keys, so the trail outlives the rows it describes. "metadata" never holds a password, a hash or a token (the writer refuses such keys).
+model PlatformAuditEvent {
+  id         String              @id @default(uuid())
+  actorType  AuditActorType
+  actorId    String?
+  action     PlatformAuditAction
+  targetType String
+  targetId   String
+  schoolId   String?
+  metadata   Json?
+
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([schoolId, createdAt])
+  @@index([action, createdAt])
+  @@index([actorId])
+  @@index([createdAt])
+  @@index([targetId])
+  @@map("platform_audit_events")
 }
 
 model AcademicYear {

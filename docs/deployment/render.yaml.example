@@ -1,0 +1,51 @@
+# =====================================================================================================================
+# EXAMPLE ONLY. NOT ACTIVE. Phase 5E: Render Blueprint sketch for the native-Node option (section 4, option B, of
+# docs/deployment-readiness.md). It lives under docs/ on purpose: Render only reads a file named render.yaml at the
+# repository root, so nothing happens unless an operator deliberately copies it there.
+#
+# Rules this file follows:
+#   - no credentials and no invented production values: every secret or environment-specific value is "sync: false"
+#     (Render asks for it in the dashboard) or is a documented non-secret default;
+#   - NO preDeployCommand and no migration hook: migrations are run by hand with the direct database URL (section 5);
+#   - TRUST_PROXY is deliberately absent (leave it unset until section 2.4 evidence exists);
+#   - the Docker option (recommended in section 4) would replace "runtime: node", buildCommand and startCommand with
+#     "runtime: docker"; it needs a Dockerfile that has been built and tested, which does not exist yet.
+# Check every key against Render's current Blueprint specification before use: this sketch was NOT validated by Render.
+# Solver provisioning on Render's native image (python3 / venv availability and version) is UNVERIFIED: if the build
+# fails at the venv or import step, that is the intended loud failure.
+# =====================================================================================================================
+services:
+  - type: web
+    name: timetable-backend            # placeholder
+    runtime: node
+    plan: <choose a plan: at least 2 GiB RAM per concurrent solve>   # placeholder, not a real value
+    region: <same region as the database>                           # placeholder
+    autoDeploy: false                  # no automatic deploys
+    healthCheckPath: /health           # liveness; use /health/ready as a post-deploy smoke check and external monitor
+    maxShutdownDelaySeconds: 60        # the app drains within 30 s (hard deadline); see section 3
+    buildCommand: >-
+      npm ci --include=dev --ignore-scripts &&
+      npx prisma generate &&
+      npm run build &&
+      python3 -m venv solver/.venv &&
+      solver/.venv/bin/pip install --no-cache-dir -r solver/requirements.txt &&
+      solver/.venv/bin/python -c "import ortools; print('ortools', ortools.__version__)"
+    startCommand: node dist/server.js
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: "24"                    # pin; verify it is offered
+      - key: DATABASE_URL              # POOLED url; the direct url is used per command by an operator, never stored here
+        sync: false
+      - key: COOKIE_SECRET             # at least 32 random characters
+        sync: false
+      - key: FRONTEND_URL              # school frontend origin
+        sync: false
+      - key: PLATFORM_ADMIN_URL        # portal origin (must equal the portal's value)
+        sync: false
+      - key: SOLVER_WORKERS            # choose from the instance size; do not rely on auto-detection
+        sync: false
+      - key: SOLVER_MAX_CONCURRENT_RUNS
+        sync: false
+      # NOT set here on purpose: TRUST_PROXY, ENABLE_API_DOCS, PUBLIC_SCHOOL_REGISTRATION, PORT (Render injects it).

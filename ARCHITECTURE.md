@@ -121,6 +121,36 @@ grade**, every stream included: unchanged meaning, existing rows untouched); or,
 The Python solver receives only validated (section, subject, teacher) tuples, so eligibility is enforced before it runs, not inside it; the timetable editor can only move
 lessons (a teacher can never be swapped in).
 
+### Platform owner authentication
+
+The platform owner (the operator of the SaaS) is a separate identity from a school `Admin`: tables `platform_owners` and `platform_owner_sessions`, cookie `__Host-owner_session`
+(`owner_session` in development), routes under `/api/platform/*`, `request.owner` (never `request.admin`). `Admin` gets no role and `Admin.schoolId` stays required.
+The global `preValidation` guard in `app.ts` decides from the ROUTE'S OWN pattern: a route under `/api/platform/` is owner-authenticated by default (the only public entry is the literal
+`POST /api/platform/auth/login`), after a same-origin check for state-changing methods (`Origin` must equal `PLATFORM_ADMIN_URL`); the school guard never runs for it, and the owner guard reads
+only the owner cookie. CORS is also per path: `/api/platform/*` answers only `PLATFORM_ADMIN_URL`. Sessions store only the SHA-256 hash of the token, last 8 hours (absolute) and are revoked by logout.
+The owner login has its own shared-counter throttle (`owner-login-ip`, `owner-login-account`). Owners are created only by the operator CLI (`npm run owner:create`); recovery, deactivation and session revocation are also CLI-only (`npm run owner:manage`), so a stolen owner session cannot affect other owners. Every other owner operation has a per-owner, fail-closed PostgreSQL limiter in its own `owner-*` namespace (`src/middleware/owner-rate-limits.ts`). Owner events go to the append-only `platform_audit_events` table (database triggers reject UPDATE, DELETE and TRUNCATE). See `docs/owner-security-operations.md`.
+
+### Owner-controlled school creation, subscriptions and access
+
+`POST /api/platform/schools` (owner only) runs ONE interactive transaction: `School` (backend-generated UUID; a caller-supplied id is rejected), the initial `Admin` (`mustChangePassword = true`,
+PBKDF2-SHA512 hash of a 24-character `crypto.randomInt` password, about 139 bits), `SchoolSubscription` and four `platform_audit_events`. Any failure rolls all of it back. No setup token is created, so the
+public first-admin registration cannot add a second administrator. The plaintext password exists only in the response (`Cache-Control: no-store`); it is in no table, log or audit row (the audit writer
+refuses credential-looking metadata keys).
+
+Access is one pure rule (`school-access.ts`): the school must not be `SUSPENDED` and its subscription, if any, must be TRIAL/ACTIVE and inside its dates (plus `SUBSCRIPTION_GRACE_DAYS`). School status and
+subscription status are independent: a suspension wins even over an ACTIVE subscription. The rule is evaluated at login AND on every authenticated request (`validateSession`), from the dates, so no scheduled
+job is needed and an already-open session loses access at once. Refusals are `403` with a stable `code` (`SCHOOL_SUSPENDED`, `SUBSCRIPTION_EXPIRED` ...), sent pre-serialized so route response schemas cannot strip
+the code. A school WITHOUT a subscription row (every school that existed before this feature) is unmetered. A session of an administrator who still has a temporary password reaches only
+`GET /api/admin/me` and `POST /api/admin/change-password` (`403 PASSWORD_CHANGE_REQUIRED` elsewhere); the change clears the flag and signs out the administrator's other sessions.
+
+### Platform owner operations
+
+Owner-only routes under `/api/platform/` (`src/modules/platform-operations`, with services in `platform-school`, `platform-subscription`, `platform-school-admin`, `platform-analytics`, `platform-health` and the reader in `platform-audit`).
+They reuse the Phase 1 guard (owner cookie, console `Origin` on state changes) and the Phase 2 pieces: the access rule, the audit writer and the temporary-password generator; no authorization or audit logic is duplicated.
+Each state change (suspend, subscription change, administrator change, password reset) runs in ONE transaction with its audit event, uses a conditional write (`updateMany WHERE state = expected`) or a row lock so repeats and races are a clean 409, and never touches the other axis:
+`School.status` (account) and `school_subscriptions` (entitlement) are independent, and access is their conjunction, evaluated on every school request. The access rule fails closed: only an existing school with `status = ACTIVE` can pass.
+Deactivating an administrator deletes its sessions and the session check refuses an inactive administrator; a password reset replaces the hash, sets `mustChangePassword` and deletes the sessions. Analytics are two aggregate SQL queries in UTC.
+
 ### Teacher workload capacity
 A teacher's weekly capacity is decided in one place (`src/utils/teacher-capacity.ts`): `min(teachers.maxWeeklyPeriods ?? 32, weekly slots)`; 32 is both the default and the ceiling (it is also in the solver
 contract). Feasibility uses each teacher's own capacity and counts it **once** across subjects, grades and streams (the pooled max-flow check works on teacher nodes; `breakdown.subjectCapacity`
@@ -198,7 +228,7 @@ See [src/modules/substitution/README.md](src/modules/substitution/README.md) for
   `AppError` into its status, known Prisma errors (for example a unique violation) into `409`, and everything else into a generic
   `500` so internals are never leaked.
 - Success: `{ "success": true, "message": "...", "data": ... }`. Error: `{ "success": false, "message": "...", "errors"?: ... }`.
-  `GET /health` is the one endpoint with a different shape.
+  `GET /health` (liveness) and `GET /health/ready` (readiness, database `SELECT 1`) are the endpoints with a different shape.
 - Status codes in use: `200`, `201`, `202` (generation queued), `400`, `401`, `403`, `404`, `409`, `429` (rate limited), `500`.
 
 ## 9. Testing structure

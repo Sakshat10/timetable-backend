@@ -39,12 +39,21 @@ const { buildApp } = await import('../../src/app.js');
 const { default: prisma } = await import('../../src/config/database.js');
 const { createGenerationRunnerFromEnv } = await import('../../src/modules/timetable-generation/timetable-generation.runner.js');
 const { registerGenerationRunner } = await import('../../src/modules/timetable-generation/timetable-generation.runner-handle.js');
+// Pure helpers of the seed (no I/O): which administrator starts each generation (lib/generation-plan.ts) and the dates of the cover scenarios (lib/cover-scenarios.ts).
+// Loaded here, not with static imports, so the harness guard stays the only static import (test-disposable-db-coverage.ts).
+const { plannedGeneration } = await import('./lib/generation-plan.js');
+type GenerationKey = import('./lib/generation-plan.js').GenerationKey;
+type SeedAdmin = import('./lib/generation-plan.js').SeedAdmin;
+const { pickDateWithLesson, TEMPORARY_COVER_DATE_OFFSETS, UNFILLED_SCENARIO_OFFSET } = await import('./lib/cover-scenarios.js');
 
 // ---------------------------------------------------------------------------------------------------------------------------------
 // Constants of the dataset
 // ---------------------------------------------------------------------------------------------------------------------------------
 const SCHOOL = { name: 'Greenfield Public School (E2E)', code: 'E2E_DASHBOARD', schoolType: 'SECONDARY' as const };
 const ADMIN = { name: 'E2E Admin', email: 'admin@e2e.local', password: 'E2eAdmin#2026-Dashboard' };
+// A second ordinary administrator of the same school. It starts the 4th timetable generation, because one admin may start only 3 per 10 minutes
+// (see lib/generation-plan.ts). Fixture credentials of the disposable local database only.
+const GENERATION_ADMIN = { name: 'E2E Generation Admin', email: 'generator@e2e.local', password: 'E2eGenerator#2026-Dashboard' };
 
 const SUBJECTS: Array<[code: string, name: string]> = [
   ['ENG', 'English'], ['HIN', 'Hindi'], ['SAN', 'Sanskrit'], ['MATH', 'Mathematics'], ['SCI', 'Science'], ['SST', 'Social Science'],
@@ -161,12 +170,19 @@ if (!runner) throw new Error('The generation runner is disabled');
 registerGenerationRunner(runner);
 runner.start();
 
-async function generate(yearId: string, seed: number): Promise<string> {
-  const accepted = await must(202, 'POST', '/api/timetable-generations', { academicYearId: yearId, options: { seed, reproducible: true } });
+const sessionCookie: Partial<Record<SeedAdmin, string>> = {};
+let generationsStarted = 0;
+/** Starts the planned generation `key` as the administrator the plan names (lib/generation-plan.ts) and waits for its version. */
+async function generate(yearId: string, seed: number, key: GenerationKey): Promise<string> {
+  const { admin } = plannedGeneration(generationsStarted++, key);
+  const cookie = sessionCookie[admin];
+  if (!cookie) throw new Error(`no session for the ${admin} administrator`);
+  const as = { cookie };
+  const accepted = await must(202, 'POST', '/api/timetable-generations', { academicYearId: yearId, options: { seed, reproducible: true } }, as);
   const runId: string = accepted.data.generationRunId;
   const deadline = Date.now() + 8 * 60_000;
   for (;;) {
-    const r = await must(200, 'GET', `/api/timetable-generations/${runId}`);
+    const r = await must(200, 'GET', `/api/timetable-generations/${runId}`, undefined, as);
     const status = r.data.status as string;
     if (status === 'SUCCEEDED') return r.data.versionId as string;
     if (status === 'FAILED') throw new Error(`generation failed: ${JSON.stringify(r.data.failure ?? r.data).slice(0, 600)}`);
@@ -191,8 +207,19 @@ await must(201, 'POST', '/api/admin/register', { schoolId, setupToken: school.da
   const c = res.cookies[0];
   if (!c) throw new Error('login returned no session cookie');
   cookieHeader = `${c.name}=${c.value}`;
+  sessionCookie.primary = cookieHeader;
 }
 log(`school ${SCHOOL.code} + admin ${ADMIN.email} created, session established`);
+// The second administrator: created by the first through the normal route (the school comes from the session), then signed in like anyone else.
+await must(201, 'POST', '/api/admins', GENERATION_ADMIN);
+{
+  const res = await app.inject({ method: 'POST', url: '/api/admin/login', payload: { schoolId, email: GENERATION_ADMIN.email, password: GENERATION_ADMIN.password } });
+  if (res.statusCode !== 200) throw new Error(`generation admin login failed: ${res.statusCode}`);
+  const c = res.cookies[0];
+  if (!c) throw new Error('generation admin login returned no session cookie');
+  sessionCookie.generation = `${c.name}=${c.value}`;
+}
+log(`second admin ${GENERATION_ADMIN.email} created in the same school, session established`);
 
 // ---------------------------------------------------------------------------------------------------------------------------------
 // 2. Subjects, teachers, teacher-subject links
@@ -297,7 +324,7 @@ const prev = await buildYear(-1, { schedule: true, assignments: () => true });
 {
   const f = await feasibility(prev.id);
   if (f.status !== 'READY') throw new Error(`previous year not READY: ${JSON.stringify(f.errors).slice(0, 400)}`);
-  const v = await generate(prev.id, 101);
+  const v = await generate(prev.id, 101, 'previousPublished');
   await publish(v, null);
   manifestVersions.previousPublished = v;
   await must(200, 'PATCH', `/api/academic-years/${prev.id}`, { status: 'ACTIVE' });
@@ -318,7 +345,7 @@ const cur = await buildYear(0, { schedule: true, assignments: (s, subj) => !MISS
   const f = await feasibility(cur.id);
   if (f.status !== 'READY') throw new Error(`current year not READY: ${JSON.stringify(f.errors).slice(0, 600)}`);
 }
-const v1 = await generate(cur.id, 11);
+const v1 = await generate(cur.id, 11, 'currentV1');
 await publish(v1, null);
 log(`year ${cur.name}: version 1 generated + published`);
 
@@ -344,10 +371,10 @@ const p1 = await must(201, 'POST', '/api/teacher-absences', { teacherId: teacher
   if (covers.length === 0) throw new Error('P1 produced no assigned cover');
   await must(200, 'PUT', `/api/substitutions/${covers[0]!.id}/assignment`, { teacherId: covers[0]!.replacementTeacherId }); // the admin confirms one automatic choice -> MANUAL
 }
-const v2 = await generate(cur.id, 22);
+const v2 = await generate(cur.id, 22, 'currentV2');
 const pub2 = await publish(v2, v1);
 log(`year ${cur.name}: version 2 published (v1 archived); republish -> ${JSON.stringify(pub2.data.substitution?.run ?? pub2.data.substitution).slice(0, 160)}`);
-const v3 = await generate(cur.id, 33); // stays a DRAFT
+const v3 = await generate(cur.id, 33, 'currentDraft'); // stays a DRAFT; started by the second admin (3 per admin per 10 minutes)
 await must(200, 'PATCH', `/api/academic-years/${cur.id}`, { status: 'ACTIVE' });
 log(`year ${cur.name}: version 3 left as DRAFT, year ACTIVE`);
 
@@ -373,13 +400,19 @@ await createAbsence('autoPhysics', 'anil', wd(1), { reason: 'Medical leave' });
 await createAbsence('autoMaths', 'priya', wd(2), { reason: 'Family emergency' });
 await createAbsence('autoEnglishPartial', 'rohit', wd(1), { scope: 'PERIODS', fromPeriod: 3, toPeriod: 5, reason: 'Training workshop' });
 await createAbsence('autoToday', 'imran', wd(0), { reason: 'Sick leave' });
-// S2: temporary unqualified cover (Vikram is the only Sanskrit teacher)
-await createAbsence('temporarySanskrit', 'vikram', wd(3), { reason: 'Personal leave' });
+// S2: temporary unqualified cover (Vikram is the only Sanskrit teacher, so every substitute has no subject basis and is recorded as temporaryUnqualified).
+// The date comes from the timetable: an absence only creates requests for lessons the teacher has that weekday, and the solver decides the weekdays (lib/cover-scenarios.ts).
+{
+  const date = pickDateWithLesson(TEMPORARY_COVER_DATE_OFFSETS.map(wd), (d) => lessonsOf('vikram', d));
+  if (date === null) throw new Error(`S2: Vikram has no lesson on any candidate working day (${TEMPORARY_COVER_DATE_OFFSETS.map(wd).join(', ')}) in the published version`);
+  const data = await createAbsence('temporarySanskrit', 'vikram', date, { reason: 'Personal leave' });
+  if ((data.automaticAllocation?.temporaryUnqualifiedCovers ?? 0) < 1) throw new Error(`S2: the absence on ${date} produced no temporary unqualified cover: ${JSON.stringify(data.automaticAllocation).slice(0, 400)}`);
+}
 // S2b: a multi-day absence (3 working days): lets the dashboard's date-range filters be checked on the middle day
 await createAbsence('multiDay', 'sunita', wd(1), { reason: 'Bereavement leave' }, wd(3));
 // S3: unfilled: every free teacher is marked unavailable for that period, then the absence has nobody to cover
 {
-  const date = wd(4);
+  const date = wd(UNFILLED_SCENARIO_OFFSET); // S2 must never use this day (lib/cover-scenarios.ts)
   const pick = (['sneha', 'harish', 'tara', 'divya'] as const).map((k) => ({ k, lessons: lessonsOf(k, date) })).find((x) => x.lessons.length > 0);
   if (!pick) throw new Error('no teacher with a lesson on the unfilled-scenario day');
   const period = pick.lessons[0]!.periodNumber;

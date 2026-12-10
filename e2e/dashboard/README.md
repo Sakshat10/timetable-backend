@@ -7,6 +7,7 @@ A local-only backend + database for real-browser dashboard testing. Never touche
 | Database | `timetable_dashboard_e2e_test` on local PostgreSQL (loopback only), time zone forced to UTC |
 | Backend | `http://127.0.0.1:4010` (`NODE_ENV=test`, clean environment, `.env` never loaded) |
 | Admin | `admin@e2e.local` / `E2eAdmin#2026-Dashboard`; the school id is in `.run/seed-manifest.json` (`login.schoolId`) |
+| Second admin | `generator@e2e.local` / `E2eGenerator#2026-Dashboard`, same school. It starts the seed's 4th timetable generation, because one admin may start only 3 per 10 minutes (`lib/generation-plan.ts`, checked by `test-e2e-seed-generation-limits.ts`) |
 
 ## Commands (`e2e/dashboard/e2e.sh <command>`)
 

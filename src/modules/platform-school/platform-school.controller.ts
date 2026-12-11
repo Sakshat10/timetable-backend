@@ -11,8 +11,8 @@ export class PlatformSchoolController {
       if (!request.owner) throw new AppError(401, 'Authentication required'); // defence in depth: the guard has already authenticated the owner
       const input = createPlatformSchoolSchema.parse(request.body ?? {});
       const created = await platformSchoolService.createSchool(input, request.owner.id);
-      const response: ApiSuccessResponse<CreatedPlatformSchool> = { success: true, message: 'School created. The temporary password is shown only once', data: created };
-      reply.status(201).send(response);
+      const response: ApiSuccessResponse<CreatedPlatformSchool> = { success: true, message: 'School created. The registration code is shown only once', data: created };
+      reply.header('Cache-Control', 'no-store').status(201).send(response);
     } catch (error) {
       handleError(error, reply);
     }

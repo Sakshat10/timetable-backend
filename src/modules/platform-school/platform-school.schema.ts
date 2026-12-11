@@ -13,8 +13,8 @@ export const PLAN = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,49}$/;
 
 /**
  * POST /api/platform/schools. STRICT: an unknown field is a 400, so a caller-supplied school UUID (`id`, `schoolId`) can never be accepted, ignored or trusted: the
- * backend generates the id. The initial administrator's EMAIL IS REQUIRED: school login is by school id + email, and Admin.email is mandatory, so a school without
- * one could not sign in (no other login mechanism exists, and none is invented here).
+ * backend generates the id. No administrator is named here (an `adminName`/`adminEmail` is a 400): the school's first administrator registers with the one-time
+ * registration code that the creation returns, choosing their own email and password.
  */
 export const createPlatformSchoolSchema = z
   .strictObject({
@@ -27,8 +27,6 @@ export const createPlatformSchoolSchema = z
       .max(50, 'School code must not exceed 50 characters')
       .regex(/^[A-Z0-9_-]+$/, 'School code must contain only letters, numbers, hyphens, and underscores'),
     schoolType: schoolTypeEnum,
-    adminName: z.string({ error: 'adminName is required' }).trim().min(1, 'Administrator name is required').max(200, 'Administrator name must not exceed 200 characters'),
-    adminEmail: z.string({ error: 'adminEmail is required' }).trim().max(254, 'Email is too long').email('Invalid email format').toLowerCase(),
     subscriptionPlan: z.string({ error: 'subscriptionPlan is required' }).trim().regex(PLAN, 'subscriptionPlan must be a short identifier (letters, numbers, . _ -; at most 50 characters)'),
     /** Optional: TRIAL or ACTIVE (default ACTIVE). The other statuses are reached later (expiry, cancellation, suspension), never at creation. */
     subscriptionStatus: z.enum(['TRIAL', 'ACTIVE']).optional(),

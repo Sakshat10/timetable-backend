@@ -8,13 +8,7 @@ import { createDistributedRateLimiter, ipIdentity } from './rate-limit.distribut
 /** POST /admin/login: 20 FAILED attempts per client address per 15 minutes, and a progressive delay per account. See login-throttle.ts. */
 export const loginThrottle = createLoginThrottle();
 
-/** POST /admin/register: 3 attempts per client address per hour (every request counts: each one tests a setup token). */
-export const registrationRateLimiter = createDistributedRateLimiter({
-  name: 'registration',
-  max: 3,
-  windowMs: 60 * 60_000,
-  identify: ipIdentity,
-});
+// POST /admin/register is limited per SCHOOL and by a global ceiling, never per client address: see registration-rate-limit.ts (security review V-1).
 
 /** POST /schools: 3 school creations per client address per 24 hours (every request counts), shared by all API instances. Replaces the per-instance in-memory limiter. */
 export const schoolCreationRateLimiter = createDistributedRateLimiter({

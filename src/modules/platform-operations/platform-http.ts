@@ -65,12 +65,36 @@ export const adminJson = {
   properties: {
     id: { type: 'string', format: 'uuid' },
     schoolId: { type: 'string', format: 'uuid' },
-    name: { type: 'string' },
+    name: { type: 'string', nullable: true, description: 'null when the administrator registered without a name' },
     email: { type: 'string', format: 'email' },
     isActive: { type: 'boolean' },
     mustChangePassword: { type: 'boolean' },
     passwordChangedAt: { type: 'string', format: 'date-time', nullable: true },
     createdAt: { type: 'string', format: 'date-time' },
+  },
+};
+
+/** A school's registration invitation as the owner sees it: status and dates only, never the code or its hash. */
+export const invitationJson = {
+  type: 'object',
+  properties: {
+    schoolId: { type: 'string', format: 'uuid' },
+    status: { type: 'string', enum: ['NONE', 'PENDING', 'CONSUMED', 'REVOKED', 'EXPIRED'], description: 'NONE: no code was ever issued' },
+    createdAt: { type: 'string', format: 'date-time', nullable: true },
+    expiresAt: { type: 'string', format: 'date-time', nullable: true },
+    consumedAt: { type: 'string', format: 'date-time', nullable: true },
+    revokedAt: { type: 'string', format: 'date-time', nullable: true },
+    adminCount: { type: 'integer', description: 'An invitation only registers the FIRST administrator' },
+    canGenerate: { type: 'boolean', description: 'Whether a new code can be generated now (no pending code and no administrator)' },
+  },
+};
+
+/** The same plus the plaintext code: ONLY in the response that issues it. */
+export const issuedInvitationJson = {
+  type: 'object',
+  properties: {
+    ...invitationJson.properties,
+    registrationCode: { type: 'string', description: 'The one-time registration code. Shown ONLY in this response; stored only as a SHA-256 hash' },
   },
 };
 

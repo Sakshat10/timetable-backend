@@ -138,6 +138,7 @@ PostgreSQL-backed fixed-window counters (one atomic upsert per request, shared b
 | Subscription create / change / extend | `owner-subscription-change` | 60 / hour | Bulk renewals of up to 60 per hour are fine. |
 | Deactivate / reactivate school admin | `owner-admin-state` | 30 / hour | |
 | Reset a school admin password | `owner-admin-reset` | 10 / hour | Mints credentials; the most sensitive per-request action. |
+| Generate or revoke a school's registration code | `owner-invitation` | 20 / hour | Generation mints a one-time code (shown once); revocation is the undo. A school has at most one pending code, so a real workflow needs a handful. |
 | Change own password | `owner-password-change` | 5 / 15 min | Also bounds guessing of the current password by a session holder. |
 | Every owner `GET` | `owner-read` | 300 / minute | 5 per second; a poller or scraper cannot hammer the database. |
 

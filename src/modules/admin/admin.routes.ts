@@ -1,7 +1,8 @@
 import { type FastifyInstance, type FastifySchemaCompiler } from 'fastify';
 import { adminController } from './admin.controller.js';
 import { authMiddleware } from '../../middleware/auth.middleware.js';
-import { loginThrottle, passwordChangeRateLimiter, registrationRateLimiter } from '../../middleware/auth-rate-limits.js';
+import { loginThrottle, passwordChangeRateLimiter } from '../../middleware/auth-rate-limits.js';
+import { registrationRateLimiter } from '../../middleware/registration-rate-limit.js';
 import { type CreateAdminInput, type LoginAdminInput, type RegisterAdminInput } from './admin.schema.js';
 
 // POST /admins validates with Zod in the controller (strict: unknown fields such as schoolId are a 400 in the standard envelope), not with
@@ -13,38 +14,49 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
   app.post<{ Body: RegisterAdminInput }>('/admin/register', {
     schema: {
       tags: ['Admin'],
-      summary: 'Register the first admin of a school (setup token required)',
+      summary: "Register a school's first administrator with the school's one-time registration code",
       description:
-        'Creates the FIRST admin of a school. It needs the one-time setup token that was returned, once, when the school was created ' +
-        '(POST /api/schools), or that an operator issued with the recovery command. The token is single-use, bound to this school and expires ' +
-        '(24 hours by default). It is consumed only if the admin is actually created: a validation error does not use it up. ' +
-        'Every reason a token is refused (unknown school, wrong token, expired, already used) gives the same 401, so the response says nothing ' +
-        'about which schools exist. A school that already has an admin refuses a second registration (409): further admins are added by an ' +
-        'authenticated admin with POST /api/admins. Rate-limited to 3 per hour per client.',
+        'Creates the FIRST administrator of a school from the school ID and the one-time REGISTRATION CODE that the platform owner issued for it (shown once in ' +
+        'the owner console when the school was created or when a new code was generated; also issued by the deprecated public school creation and by the operator ' +
+        'recovery command). The code is single-use, bound to this school, revocable by the owner and expires (SETUP_TOKEN_TTL_HOURS, 24 hours by default). ' +
+        'It is consumed only if the administrator is actually created: a validation error, a refused school or any failure leaves it usable. ' +
+        'Every reason a code is refused (unknown school, wrong code, a code of another school, expired, revoked, already used) gives the same 401, so the response ' +
+        'says nothing about which schools or codes exist. Only with a valid code: a suspended school or a subscription that does not permit access is 403 with ' +
+        'its code, and a school that already has an administrator is 409 SCHOOL_HAS_ADMIN (further administrators are added by an authenticated administrator ' +
+        'with POST /api/admins). No name is needed. The new administrator chose this password, so `mustChangePassword` is false; they then sign in with ' +
+        'POST /api/admin/login (school ID, email, password). Send `registrationCode`; `setupToken` is its deprecated alias (exactly one of the two). ' +
+        'Rate-limited without relying on the client address: at most 10 attempts per school per hour, and a platform-wide ceiling of 60 per minute ' +
+        '(see src/middleware/registration-rate-limit.ts). A limited request is answered 429 before the code is looked at.',
       body: {
         type: 'object',
-        required: ['schoolId', 'setupToken', 'name', 'email', 'password'],
+        required: ['schoolId', 'email', 'password'],
         properties: {
           schoolId: {
             type: 'string',
             format: 'uuid',
-            description: 'School UUID',
+            description: 'School UUID (not a secret)',
+          },
+          registrationCode: {
+            type: 'string',
+            pattern: '^\\s*stk_[A-Za-z0-9_-]{43}\\s*$',
+            description: "The school's one-time registration code (shown once to the platform owner)",
           },
           setupToken: {
             type: 'string',
-            pattern: '^stk_[A-Za-z0-9_-]{43}$',
-            description: 'The one-time setup token of this school (shown once in the school-creation response)',
+            pattern: '^\\s*stk_[A-Za-z0-9_-]{43}\\s*$',
+            description: 'DEPRECATED alias of registrationCode (send exactly one of the two)',
           },
           name: {
             type: 'string',
             minLength: 1,
             maxLength: 200,
-            description: 'Admin name',
+            description: 'Optional administrator name',
           },
           email: {
             type: 'string',
             format: 'email',
-            description: 'Admin email',
+            maxLength: 254,
+            description: 'Admin email (the sign-in email for this school)',
           },
           password: {
             type: 'string',
@@ -66,8 +78,10 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
               properties: {
                 id: { type: 'string', format: 'uuid' },
                 schoolId: { type: 'string', format: 'uuid' },
-                name: { type: 'string' },
+                name: { type: 'string', nullable: true, description: 'null when the administrator registered without a name' },
                 email: { type: 'string', format: 'email' },
+                isActive: { type: 'boolean' },
+                mustChangePassword: { type: 'boolean', description: 'false: the administrator chose this password' },
                 createdAt: { type: 'string', format: 'date-time' },
                 updatedAt: { type: 'string', format: 'date-time' },
               },
@@ -84,7 +98,7 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
           },
         },
         401: {
-          description: 'Invalid or expired setup token (the same answer for an unknown school, a wrong, expired or already used token)',
+          description: 'Invalid or expired registration code (the same answer for an unknown school, a wrong code, a code of another school, an expired, revoked or already used code)',
           type: 'object',
           properties: {
             success: { type: 'boolean' },
@@ -92,15 +106,16 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
           },
         },
         409: {
-          description: 'The school already has an administrator',
+          description: 'The school already has an administrator (code SCHOOL_HAS_ADMIN)',
           type: 'object',
           properties: {
             success: { type: 'boolean' },
             message: { type: 'string' },
+            code: { type: 'string' },
           },
         },
         403: {
-          description: 'The credentials are right but the school may not sign in: code SCHOOL_SUSPENDED, SUBSCRIPTION_EXPIRED, SUBSCRIPTION_NOT_STARTED, SUBSCRIPTION_CANCELLED or SUBSCRIPTION_SUSPENDED',
+          description: 'The code is valid but the school does not admit administrators: code SCHOOL_SUSPENDED, SUBSCRIPTION_EXPIRED, SUBSCRIPTION_NOT_STARTED, SUBSCRIPTION_CANCELLED or SUBSCRIPTION_SUSPENDED',
           type: 'object',
           properties: { success: { type: 'boolean' }, message: { type: 'string' }, code: { type: 'string' } },
         },
@@ -150,7 +165,7 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
               properties: {
                 id: { type: 'string', format: 'uuid' },
                 schoolId: { type: 'string', format: 'uuid' },
-                name: { type: 'string' },
+                name: { type: 'string', nullable: true },
                 email: { type: 'string', format: 'email' },
                 createdAt: { type: 'string', format: 'date-time' },
                 updatedAt: { type: 'string', format: 'date-time' },
@@ -209,7 +224,7 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
                 id: { type: 'string', format: 'uuid' },
                 schoolId: { type: 'string', format: 'uuid' },
                 mustChangePassword: { type: 'boolean', description: 'true while the admin still has a temporary password: the session can only change the password (every other school API answers 403 PASSWORD_CHANGE_REQUIRED)' },
-                name: { type: 'string' },
+                name: { type: 'string', nullable: true },
                 email: { type: 'string', format: 'email' },
                 createdAt: { type: 'string', format: 'date-time' },
                 updatedAt: { type: 'string', format: 'date-time' },
@@ -320,7 +335,7 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
                 id: { type: 'string', format: 'uuid' },
                 schoolId: { type: 'string', format: 'uuid' },
                 mustChangePassword: { type: 'boolean', description: 'true while the admin still has a temporary password: the session can only change the password (every other school API answers 403 PASSWORD_CHANGE_REQUIRED)' },
-                name: { type: 'string' },
+                name: { type: 'string', nullable: true },
                 email: { type: 'string', format: 'email' },
               },
             },

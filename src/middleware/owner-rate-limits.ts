@@ -32,6 +32,8 @@ export const OWNER_LIMITS = {
   adminState: { name: 'owner-admin-state', max: 30, windowMs: 60 * 60_000 },
   /** POST .../admins/:id/reset-password: mints a credential (shown once); the most sensitive per-request operation. */
   adminReset: { name: 'owner-admin-reset', max: 10, windowMs: 60 * 60_000 },
+  /** POST .../registration-invitation and .../registration-invitation/revoke: mints (shown once) or revokes a school's one-time registration code. */
+  invitation: { name: 'owner-invitation', max: 20, windowMs: 60 * 60_000 },
   /** POST /platform/auth/change-password: every request tests a current password for a session holder, so it is also a guessing surface. */
   passwordChange: { name: 'owner-password-change', max: 5, windowMs: 15 * 60_000 },
   /** Every owner GET (lists, details, analytics, audit log, health): protects the database from a runaway poller or scraper. 300 a minute is 5 per second. */
@@ -48,5 +50,6 @@ export const ownerSchoolStateLimiter = make(OWNER_LIMITS.schoolState);
 export const ownerSubscriptionChangeLimiter = make(OWNER_LIMITS.subscriptionChange);
 export const ownerAdminStateLimiter = make(OWNER_LIMITS.adminState);
 export const ownerAdminResetLimiter = make(OWNER_LIMITS.adminReset);
+export const ownerInvitationLimiter = make(OWNER_LIMITS.invitation);
 export const ownerPasswordChangeLimiter = make(OWNER_LIMITS.passwordChange);
 export const ownerReadLimiter = make(OWNER_LIMITS.read);

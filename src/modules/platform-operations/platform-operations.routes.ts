@@ -1,8 +1,8 @@
 import { type FastifyInstance } from 'fastify';
 import { ownerAuthMiddleware } from '../../middleware/platform-owner-auth.middleware.js';
-import { ownerAdminResetLimiter, ownerAdminStateLimiter, ownerReadLimiter, ownerSubscriptionChangeLimiter } from '../../middleware/owner-rate-limits.js';
+import { ownerAdminResetLimiter, ownerAdminStateLimiter, ownerInvitationLimiter, ownerReadLimiter, ownerSubscriptionChangeLimiter } from '../../middleware/owner-rate-limits.js';
 import { platformOperationsController as c } from './platform-operations.controller.js';
-import { SUBSCRIPTION_STATUSES, accessJson, adminJson, deferToZodValidator, envelope, errorBody, ownerSecurity, subscriptionJson } from './platform-http.js';
+import { SUBSCRIPTION_STATUSES, accessJson, adminJson, deferToZodValidator, envelope, errorBody, invitationJson, issuedInvitationJson, ownerSecurity, subscriptionJson } from './platform-http.js';
 
 // Owner-only operations (Phase 3), registered under /api: /api/platform/schools/:id/subscription, .../admins, /api/platform/analytics, /audit-events, /health.
 // The global guard in app.ts authenticates every /api/platform/* route as the platform OWNER and checks the console Origin on state-changing methods; the
@@ -190,7 +190,7 @@ export async function platformOperationsRoutes(app: FastifyInstance): Promise<vo
           ...envelope({
             type: 'object',
             properties: {
-              schoolId: uuid, adminId: uuid, adminName: { type: 'string' }, adminEmail: { type: 'string', format: 'email' }, isActive: { type: 'boolean' },
+              schoolId: uuid, adminId: uuid, adminName: { type: 'string', nullable: true }, adminEmail: { type: 'string', format: 'email' }, isActive: { type: 'boolean' },
               temporaryPassword: { type: 'string', description: 'Shown ONLY in this response' }, mustChangePassword: { type: 'boolean' }, devicesSignedOut: { type: 'integer' },
             },
           }),
@@ -200,6 +200,63 @@ export async function platformOperationsRoutes(app: FastifyInstance): Promise<vo
     },
     ...limited(ownerAdminResetLimiter),
     handler: c.resetAdminPassword,
+  });
+
+  // ---------------------------------------------------------------- registration invitations
+  app.get('/platform/schools/:id/registration-invitation', {
+    schema: {
+      tags: ['Platform Schools'],
+      summary: "A school's registration invitation status (platform owner only)",
+      description:
+        "Status of the school's one-time administrator registration code: NONE (never issued), PENDING (usable), CONSUMED (an administrator registered with it), " +
+        'REVOKED or EXPIRED, with its dates, the number of administrators and whether a new code can be generated now. Never the code and never its hash.',
+      security,
+      params: idParams,
+      response: { 200: { description: 'Invitation status', ...envelope(invitationJson) }, 400: errorBody('Invalid id'), 401: errorBody('Owner authentication required'), 404: errorBody('School not found') },
+    },
+    ...limited(ownerReadLimiter),
+    handler: c.getInvitation,
+  });
+
+  app.post('/platform/schools/:id/registration-invitation', {
+    schema: {
+      tags: ['Platform Schools'],
+      summary: 'Generate a new one-time registration code for a school (platform owner only)',
+      description:
+        "Issues a NEW one-time registration code (256 random bits; only its SHA-256 hash is stored) for a school that has no administrator yet. The code is in this response " +
+        'EXACTLY ONCE (`Cache-Control: no-store`): it is never stored in plain text, logged, audited or returned again. A school never has two usable codes: while the ' +
+        'current code is PENDING this is 409 INVITATION_PENDING (revoke it first); a revoked, expired or consumed code is replaced. A school that already has an ' +
+        'administrator is 409 SCHOOL_HAS_ADMIN (an invitation only registers the first one). Audit: REGISTRATION_INVITATION_CREATED, or REGISTRATION_INVITATION_REGENERATED ' +
+        'when it replaces an earlier code. Takes no body. Rate-limited per owner.',
+      security,
+      params: idParams,
+      response: {
+        201: { description: 'New registration code (shown once)', ...envelope(issuedInvitationJson) },
+        400: errorBody('Invalid id, or a body was sent'), 401: errorBody('Owner authentication required'), 403: errorBody(ORIGIN), 404: errorBody('School not found'),
+        409: errorBody('A code is still pending (code INVITATION_PENDING) or the school already has an administrator (code SCHOOL_HAS_ADMIN)'),
+      },
+    },
+    ...limited(ownerInvitationLimiter),
+    handler: c.generateInvitation,
+  });
+
+  app.post('/platform/schools/:id/registration-invitation/revoke', {
+    schema: {
+      tags: ['Platform Schools'],
+      summary: "Revoke a school's pending registration code (platform owner only)",
+      description:
+        'Revokes the PENDING code at once: a registration with it is refused from now on (the same 401 as any invalid code). Only an unused, unexpired code can be revoked ' +
+        '(409 NO_PENDING_INVITATION otherwise). A new code can then be generated. Audit: REGISTRATION_INVITATION_REVOKED. Takes no body. Rate-limited per owner.',
+      security,
+      params: idParams,
+      response: {
+        200: { description: 'Revoked', ...envelope(invitationJson) },
+        400: errorBody('Invalid id, or a body was sent'), 401: errorBody('Owner authentication required'), 403: errorBody(ORIGIN), 404: errorBody('School not found'),
+        409: errorBody('No pending code (code NO_PENDING_INVITATION)'),
+      },
+    },
+    ...limited(ownerInvitationLimiter),
+    handler: c.revokeInvitation,
   });
 
   // ---------------------------------------------------------------- analytics, audit log, health

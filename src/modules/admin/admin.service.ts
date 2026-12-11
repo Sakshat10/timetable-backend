@@ -1,62 +1,87 @@
 import { type Admin, type PrismaClient } from '@prisma/client';
 import prisma from '../../config/database.js';
-import { type RegisterAdminInput, type LoginAdminInput, type CreateAdminInput } from './admin.schema.js';
+import { type RegisterAdminData, type LoginAdminInput, type CreateAdminInput } from './admin.schema.js';
+import { registrationFailureAuditor, type RegistrationFailureAuditor } from './registration-failure-audit.js';
 import { hashSetupToken } from '../school/setup-token.js';
 import { assertSchoolAccess } from '../school-access/school-access.js';
 import { recordAuditEvent } from '../platform-audit/platform-audit.js';
-import { AppError } from '../../utils/errors.js';
+import { AppError, isUniqueViolation } from '../../utils/errors.js';
 import { hashPassword, verifyAgainstDummyHash, verifyPassword } from '../../utils/password.js';
 import { generateSessionToken, hashSessionToken } from '../../utils/crypto.js';
 
 const SESSION_DURATION_DAYS = 7;
 const SESSION_COOKIE_NAME = 'session_token';
 
-/** The same answer for every reason a setup token is refused (unknown school, wrong token, expired, already used): nothing is revealed about which. */
-const invalidSetupToken = (): AppError => new AppError(401, 'Invalid or expired setup token');
+/** The same answer for every reason a registration code is refused (unknown school, wrong code, a code of another school, expired, revoked, already used): nothing is revealed about which. */
+const invalidRegistrationCode = (): AppError => new AppError(401, 'Invalid or expired registration code');
 
 /** A session's lastUsedAt is written at most this often. */
 export const LAST_USED_WRITE_INTERVAL_MS = 60_000;
 
 export class AdminService {
-  constructor(private readonly db: PrismaClient = prisma) {}
+  constructor(
+    private readonly db: PrismaClient = prisma,
+    private readonly failureAudit: RegistrationFailureAuditor = registrationFailureAuditor
+  ) {}
 
   /**
-   * First-admin bootstrap. The caller proves the right to create the school's FIRST admin with the one-time setup token.
+   * First-admin registration with the school's one-time registration code (the invitation).
    *
-   * Everything that can fail on its own (input validation, password hashing) happens BEFORE the token is touched. Then, in ONE transaction:
-   *   1. CLAIM the token with a single atomic UPDATE bound to this school (consumedAt IS NULL AND expiresAt > now()). Concurrent attempts with the
-   *      same token queue on that row: exactly one wins, the others find it consumed and get 401. Nothing else decides, so there is no
-   *      check-then-act window.
-   *   2. The school must have no admin yet (a token only ever authorizes the first one).
-   *   3. Create the admin and record who consumed the token.
-   * Any failure rolls the whole transaction back, INCLUDING the claim, so a valid token is never burned by an error of ours.
+   * Everything that can fail on its own (input validation, password hashing) happens BEFORE the code is touched. Then, in ONE transaction:
+   *   1. CLAIM the code with a single atomic UPDATE bound to this school (unconsumed, unrevoked, unexpired). Concurrent attempts with the same code queue on
+   *      that row: exactly one wins, the others find it consumed and get 401. Nothing else decides, so there is no check-then-act window.
+   *   2. The school must admit its administrators (not suspended, subscription permitting access): otherwise 403 with the access code. This is checked only
+   *      AFTER the code is proven, so the answer reveals nothing about a school to someone without its code.
+   *   3. The school must have no admin yet (a code only ever authorizes the first one).
+   *   4. Create the admin (no name required; mustChangePassword false: they chose this password), record who consumed the code, audit SCHOOL_ADMIN_REGISTERED.
+   * Any failure rolls the whole transaction back, INCLUDING the claim, so a valid code is never burned by an error of ours (or by a suspension that is later
+   * lifted). A refused attempt against an existing school is audited (SCHOOL_ADMIN_REGISTRATION_FAILED: a reason category only, capped, not awaited) after the rollback.
    */
-  async registerAdmin(data: RegisterAdminInput): Promise<Omit<Admin, 'passwordHash'>> {
+  async registerAdmin(data: RegisterAdminData): Promise<Omit<Admin, 'passwordHash'>> {
     const passwordHash = await hashPassword(data.password);
-    const tokenHash = hashSetupToken(data.setupToken);
+    const tokenHash = hashSetupToken(data.registrationCode);
 
-    return this.db.$transaction(
-      async (tx) => {
-        const claimed = await tx.$queryRaw<Array<{ id: string }>>`
-          UPDATE "school_setup_tokens" SET "consumedAt" = now()
-          WHERE "schoolId" = ${data.schoolId} AND "tokenHash" = ${tokenHash} AND "consumedAt" IS NULL AND "expiresAt" > now()
-          RETURNING "id"`;
-        if (claimed.length !== 1) throw invalidSetupToken();
+    try {
+      return await this.db.$transaction(
+        async (tx) => {
+          const claimed = await tx.$queryRaw<Array<{ id: string }>>`
+            UPDATE "school_setup_tokens" SET "consumedAt" = now()
+            WHERE "schoolId" = ${data.schoolId} AND "tokenHash" = ${tokenHash} AND "consumedAt" IS NULL AND "revokedAt" IS NULL AND "expiresAt" > now()
+            RETURNING "id"`;
+          if (claimed.length !== 1) throw invalidRegistrationCode();
 
-        if ((await tx.admin.count({ where: { schoolId: data.schoolId } })) > 0) {
-          throw new AppError(409, 'This school already has an administrator. Ask an existing administrator to add you');
-        }
+          const school = await tx.school.findUnique({ where: { id: data.schoolId }, select: { status: true, subscription: { select: { status: true, startDate: true, endDate: true } } } });
+          assertSchoolAccess({ status: school?.status ?? null, subscription: school?.subscription ?? null });
 
-        const admin = await tx.admin.create({
-          data: { schoolId: data.schoolId, name: data.name, email: data.email, passwordHash },
-        });
-        await tx.schoolSetupToken.update({ where: { id: claimed[0]!.id }, data: { consumedByAdminId: admin.id } });
+          if ((await tx.admin.count({ where: { schoolId: data.schoolId } })) > 0) {
+            throw new AppError(409, 'This school already has an administrator. Ask an existing administrator to add you', undefined, 'SCHOOL_HAS_ADMIN');
+          }
 
-        const { passwordHash: _, ...adminWithoutPassword } = admin;
-        return adminWithoutPassword;
-      },
-      { maxWait: 10_000, timeout: 20_000 }
-    );
+          const admin = await tx.admin.create({
+            data: { schoolId: data.schoolId, name: data.name ?? null, email: data.email, passwordHash, mustChangePassword: false },
+          });
+          await tx.schoolSetupToken.update({ where: { id: claimed[0]!.id }, data: { consumedByAdminId: admin.id } });
+          await recordAuditEvent(tx, {
+            actorType: 'SCHOOL_ADMIN',
+            actorId: admin.id,
+            action: 'SCHOOL_ADMIN_REGISTERED',
+            targetType: 'ADMIN',
+            targetId: admin.id,
+            schoolId: data.schoolId,
+            metadata: { adminEmail: admin.email },
+          });
+
+          const { passwordHash: _, ...adminWithoutPassword } = admin;
+          return adminWithoutPassword;
+        },
+        { maxWait: 10_000, timeout: 20_000 }
+      );
+    } catch (error) {
+      // bounded, not awaited (no timing signal), never changes this answer: registration-failure-audit.ts
+      this.failureAudit.record(data.schoolId, tokenHash, error);
+      if (isUniqueViolation(error)) throw new AppError(409, 'This school already has an administrator. Ask an existing administrator to add you', undefined, 'SCHOOL_HAS_ADMIN');
+      throw error;
+    }
   }
 
   /**

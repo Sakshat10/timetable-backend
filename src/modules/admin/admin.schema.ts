@@ -22,18 +22,29 @@ const emailSchema = z
   .toLowerCase()
   .trim();
 
+const registrationCodeSchema = z.string().trim().regex(SETUP_TOKEN_PATTERN, 'Invalid registration code format');
+
 /**
- * First-admin bootstrap: the school's UUID plus the one-time setup token issued when the school was created (or by the operator-run recovery
- * command). The token's FORMAT is checked here (a malformed value is a 400); whether it is valid for this school is decided, without saying
- * why it is not, by the service (401).
+ * First-admin registration: the school's UUID plus the school's one-time REGISTRATION CODE (issued by the platform owner when the school was created or
+ * later from the owner console; also by the deprecated public school creation and the operator-run recovery command), an email and a password.
+ * `registrationCode` is the field; `setupToken` is its deprecated alias (exactly one of the two). `name` is optional: an administrator who registers with
+ * a code gives only an email and a password. The code's FORMAT is checked here (a malformed value is a 400); whether it is valid for this school is decided,
+ * without saying why it is not, by the service (401).
  */
-export const registerAdminSchema = z.object({
-  schoolId: z.string().uuid('Invalid school ID format'),
-  setupToken: z.string({ error: 'setupToken is required' }).regex(SETUP_TOKEN_PATTERN, 'Invalid setup token format'),
-  name: nameSchema,
-  email: emailSchema,
-  password: passwordSchema,
-});
+export const registerAdminSchema = z
+  .object({
+    schoolId: z.string().uuid('Invalid school ID format'),
+    registrationCode: registrationCodeSchema.optional(),
+    setupToken: registrationCodeSchema.optional(),
+    name: nameSchema.optional(),
+    email: emailSchema.pipe(z.string().max(254, 'Email is too long')),
+    password: passwordSchema,
+  })
+  .superRefine((v, ctx) => {
+    if (v.registrationCode === undefined && v.setupToken === undefined) ctx.addIssue({ code: 'custom', path: ['registrationCode'], message: 'registrationCode is required' });
+    else if (v.registrationCode !== undefined && v.setupToken !== undefined) ctx.addIssue({ code: 'custom', path: ['setupToken'], message: 'Send registrationCode only (setupToken is its deprecated alias)' });
+  })
+  .transform(({ registrationCode, setupToken, ...rest }) => ({ ...rest, registrationCode: (registrationCode ?? setupToken)! }));
 
 /**
  * POST /api/admins (authenticated): another admin for the CALLER'S school. The school comes from the session, never from the request, so the
@@ -65,7 +76,8 @@ export const changePasswordSchema = z
   })
   .refine((v) => v.newPassword === v.confirmPassword, { message: 'Passwords do not match', path: ['confirmPassword'] });
 
-export type RegisterAdminInput = z.infer<typeof registerAdminSchema>;
+export type RegisterAdminInput = z.input<typeof registerAdminSchema>;
+export type RegisterAdminData = z.output<typeof registerAdminSchema>;
 export type CreateAdminInput = z.infer<typeof createAdminSchema>;
 export type LoginAdminInput = z.infer<typeof loginAdminSchema>;
 export type ChangePasswordInput = z.infer<typeof changePasswordSchema>;

@@ -37,6 +37,7 @@ const probes: Probe[] = [
   { key: 'subscriptionChange', limit: OWNER_LIMITS.subscriptionChange, expect: 404, send: (app, t) => app.inject({ method: 'PATCH', url: `/api/platform/schools/${UUID0}/subscription`, headers: ownerHeaders(t), payload: { plan: 'STANDARD' } }) },
   { key: 'adminState', limit: OWNER_LIMITS.adminState, expect: 404, send: (app, t) => app.inject({ method: 'PATCH', url: `/api/platform/schools/${UUID0}/admins/${UUID0}/deactivate`, headers: ownerHeaders(t) }) },
   { key: 'adminReset', limit: OWNER_LIMITS.adminReset, expect: 404, send: (app, t) => app.inject({ method: 'POST', url: `/api/platform/schools/${UUID0}/admins/${UUID0}/reset-password`, headers: ownerHeaders(t) }) },
+  { key: 'invitation', limit: OWNER_LIMITS.invitation, expect: 404, send: (app, t) => app.inject({ method: 'POST', url: `/api/platform/schools/${UUID0}/registration-invitation`, headers: ownerHeaders(t) }) },
   { key: 'passwordChange', limit: OWNER_LIMITS.passwordChange, expect: 400, send: (app, t) => app.inject({ method: 'POST', url: '/api/platform/auth/change-password', headers: ownerHeaders(t), payload: { currentPassword: WRONG, newPassword: NEW_OWNER_PASSWORD } }) },
   { key: 'read', limit: OWNER_LIMITS.read, expect: 404, send: (app, t) => app.inject({ method: 'GET', url: `/api/platform/schools/${UUID0}`, headers: ownerHeaders(t) }) },
 ];
@@ -60,7 +61,7 @@ async function main(): Promise<void> {
   try {
     // ===================================================================================================================
     section('A. the thresholds');
-    check('the namespaces are exactly the seven documented ones, each distinct', JSON.stringify(Object.values(OWNER_LIMITS).map((l) => l.name).sort()) === JSON.stringify([...OWNER_OPERATION_LIMITERS].sort()) && new Set(Object.values(OWNER_LIMITS).map((l) => l.name)).size === 7);
+    check('the namespaces are exactly the eight documented ones, each distinct', JSON.stringify(Object.values(OWNER_LIMITS).map((l) => l.name).sort()) === JSON.stringify([...OWNER_OPERATION_LIMITERS].sort()) && new Set(Object.values(OWNER_LIMITS).map((l) => l.name)).size === 8);
     check('school create 10/hour, school state 30/hour, subscription change 60/hour, admin state 30/hour, admin reset 10/hour, password change 5/15 min, reads 300/min',
       OWNER_LIMITS.schoolCreate.max === 10 && OWNER_LIMITS.schoolCreate.windowMs === 3_600_000 && OWNER_LIMITS.schoolState.max === 30 && OWNER_LIMITS.schoolState.windowMs === 3_600_000
       && OWNER_LIMITS.subscriptionChange.max === 60 && OWNER_LIMITS.subscriptionChange.windowMs === 3_600_000 && OWNER_LIMITS.adminState.max === 30 && OWNER_LIMITS.adminState.windowMs === 3_600_000
@@ -155,7 +156,7 @@ async function main(): Promise<void> {
       mem.failWhen = (_op, key) => key.startsWith('owner-');
       const stateBeforeOutage = await state();
       const down = await app.inject({ method: 'POST', url: resetUrl, headers: ownerHeaders(o3.token) });
-      const downCreate = await app.inject({ method: 'POST', url: '/api/platform/schools', headers: ownerHeaders(o3.token), payload: { schoolName: `Outage ${RUN}`, shortCode: `OUT-${RUN}`, schoolType: 'SECONDARY', adminName: 'Outage Admin', adminEmail: `outage-${RUN}@test.local`, subscriptionPlan: 'STANDARD', subscriptionStartDate: '2020-01-01', subscriptionEndDate: '2099-01-01' } });
+      const downCreate = await app.inject({ method: 'POST', url: '/api/platform/schools', headers: ownerHeaders(o3.token), payload: { schoolName: `Outage ${RUN}`, shortCode: `OUT-${RUN}`, schoolType: 'SECONDARY', subscriptionPlan: 'STANDARD', subscriptionStartDate: '2020-01-01', subscriptionEndDate: '2099-01-01' } });
       const downRead = await app.inject({ method: 'GET', url: `/api/platform/schools/${UUID0}`, headers: ownerHeaders(o3.token) });
       const downPw = await app.inject({ method: 'POST', url: '/api/platform/auth/change-password', headers: ownerHeaders(o3.token), payload: { currentPassword: OWNER_PASSWORD, newPassword: NEW_OWNER_PASSWORD } });
       const created = await prisma.school.count({ where: { code: { startsWith: `OUT-${RUN}`, mode: 'insensitive' } } });

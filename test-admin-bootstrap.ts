@@ -31,6 +31,7 @@ import { SchoolService } from './src/modules/school/school.service.js';
 import { generateSetupToken, hashSetupToken, SETUP_TOKEN_PATTERN } from './src/modules/school/setup-token.js';
 import { issueSetupTokenForSchool } from './src/modules/school/setup-token-recovery.js';
 import { hashPassword } from './src/utils/password.js';
+import { resetRegistrationLimits } from './test-fixtures/registration-limit-reset.js';
 import { EXISTING_TABLES, fingerprint, newTableCounts, prisma, rawPrisma, sleep } from './test-fixtures/timetable-generation/runner-test-kit.js';
 
 let pass = 0;
@@ -75,7 +76,11 @@ async function main(): Promise<void> {
     return { id: reply.body.data.id, code, token: reply.body.data.setupToken, expiresAt: reply.body.data.setupTokenExpiresAt, reply };
   };
   let emailN = 0;
-  const register = (schoolId: string, setupToken: string | undefined, over: Record<string, unknown> = {}, ip?: string) =>
+  const register = async (schoolId: string, setupToken: string | undefined, over: Record<string, unknown> = {}, ip?: string) => {
+    await resetRegistrationLimits(prisma); // the registration limits are not under test here; section 11 tests them with rawRegister
+    return rawRegister(schoolId, setupToken, over, ip);
+  };
+  const rawRegister = (schoolId: string, setupToken: string | undefined, over: Record<string, unknown> = {}, ip?: string) =>
     call('POST', '/api/admin/register', { body: { schoolId, ...(setupToken !== undefined ? { setupToken } : {}), name: 'First Admin', email: `first${++emailN}@bootstrap.test`, password: PASSWORD, ...over }, ...(ip ? { ip } : {}) });
   const login = async (schoolId: string, email: string, password = PASSWORD): Promise<{ status: number; cookie: string | null }> => {
     const res = await app.inject({ method: 'POST', url: '/api/admin/login', remoteAddress: nextIp(), payload: { schoolId, email, password } });
@@ -160,7 +165,7 @@ async function main(): Promise<void> {
       check('CROSS-SCHOOL: school A\'s token used with school B\'s id: 401 (the token is bound to its school), and B\'s own token is still valid', crossSchool.status === 401 && (await adminCount(B.id)) === 0 && (await tokenRow(B.id))?.consumedAt === null);
       const unknown = await register('00000000-0000-4000-8000-000000000000', generateSetupToken());
       check('an UNKNOWN school id: 401 as well', unknown.status === 401);
-      check('wrong token, other school\'s token and unknown school give the IDENTICAL response body (nothing reveals which schools exist)', JSON.stringify(wrong.body) === JSON.stringify(unknown.body) && JSON.stringify(wrong.body) === JSON.stringify(crossSchool.body) && wrong.body.message === 'Invalid or expired setup token');
+      check('wrong token, other school\'s token and unknown school give the IDENTICAL response body (nothing reveals which schools exist)', JSON.stringify(wrong.body) === JSON.stringify(unknown.body) && JSON.stringify(wrong.body) === JSON.stringify(crossSchool.body) && wrong.body.message === 'Invalid or expired registration code');
       const bad = await call('POST', '/api/admin/register', { body: { schoolId: 'not-a-uuid', setupToken: B.token, name: 'x', email: 'x@y.co', password: PASSWORD } });
       check('a malformed school id: 400', bad.status === 400);
 
@@ -190,10 +195,10 @@ async function main(): Promise<void> {
 
       // a failure AFTER the claim (inside the transaction) rolls the claim back
       const failingAdmin = rawPrisma.$extends({ query: { admin: { async create() { throw new Error('simulated failure creating the admin'); } } } });
-      const m1 = await failure(new AdminService(failingAdmin as unknown as PrismaClient).registerAdmin({ schoolId: C.id, setupToken: C.token, name: 'x', email: 'rollback1@bootstrap.test', password: PASSWORD }));
+      const m1 = await failure(new AdminService(failingAdmin as unknown as PrismaClient).registerAdmin({ schoolId: C.id, registrationCode: C.token, name: 'x', email: 'rollback1@bootstrap.test', password: PASSWORD }));
       check('ROLLBACK 1: the admin insert fails after the token was claimed: nothing is created and the token is NOT consumed', /simulated failure creating/.test(m1) && (await adminCount(C.id)) === 0 && (await tokenRow(C.id))?.consumedAt === null);
       const failingLink = rawPrisma.$extends({ query: { schoolSetupToken: { async update() { throw new Error('simulated failure recording the consumer'); } } } });
-      const m2 = await failure(new AdminService(failingLink as unknown as PrismaClient).registerAdmin({ schoolId: C.id, setupToken: C.token, name: 'x', email: 'rollback2@bootstrap.test', password: PASSWORD }));
+      const m2 = await failure(new AdminService(failingLink as unknown as PrismaClient).registerAdmin({ schoolId: C.id, registrationCode: C.token, name: 'x', email: 'rollback2@bootstrap.test', password: PASSWORD }));
       check('ROLLBACK 2: a failure at the LAST step also undoes the admin and the claim: no admin, token unused', /simulated failure recording/.test(m2) && (await adminCount(C.id)) === 0 && (await tokenRow(C.id))?.consumedAt === null);
       const finally_ = await register(C.id, C.token, { email: 'real@bootstrap-c.test' });
       check('after all those failures the SAME token still registers the admin (201)', finally_.status === 201 && (await adminCount(C.id)) === 1 && !!(await tokenRow(C.id))?.consumedAt);
@@ -217,7 +222,7 @@ async function main(): Promise<void> {
       everyToken.push(E.token);
       const failingAdmin = rawPrisma.$extends({ query: { admin: { async create() { await sleep(300); throw new Error('simulated failure'); } } } });
       const [failed, other] = await Promise.all([
-        failure(new AdminService(failingAdmin as unknown as PrismaClient).registerAdmin({ schoolId: E.id, setupToken: E.token, name: 'x', email: 'loser@bootstrap-e.test', password: PASSWORD })),
+        failure(new AdminService(failingAdmin as unknown as PrismaClient).registerAdmin({ schoolId: E.id, registrationCode: E.token, name: 'x', email: 'loser@bootstrap-e.test', password: PASSWORD })),
         (async () => { await sleep(100); return register(E.id, E.token, { email: 'second@bootstrap-e.test' }); })(),
       ]);
       check('when the first attempt FAILS (and rolls back) while a second waits on the same token, the second then succeeds', /simulated failure/.test(failed) && other.status === 201 && (await adminCount(E.id)) === 1, `${other.status}`);
@@ -321,7 +326,7 @@ async function main(): Promise<void> {
       check('no log line contains the token hash either', !output.includes(hashSetupToken(result.token)));
 
       const reuse = await register((await prisma.school.findFirstOrThrow({ where: { code: `M11BT_${RUN}_LOG`.toUpperCase() } })).id, result.token, { email: 'log5@bootstrap.test' });
-      check('refusal bodies never echo the token, the school id or a hint of why: the generic message only', reuse.status === 401 && !reuse.text.includes(result.token) && reuse.body.message === 'Invalid or expired setup token' && Object.keys(reuse.body).sort().join() === 'message,success');
+      check('refusal bodies never echo the token, the school id or a hint of why: the generic message only', reuse.status === 401 && !reuse.text.includes(result.token) && reuse.body.message === 'Invalid or expired registration code' && Object.keys(reuse.body).sort().join() === 'message,success');
       const school = await call('GET', `/api/schools/${A.id}`, { cookie: (await login(A.id, aAdmin.email)).cookie });
       check('GET /api/schools/:id (authenticated) returns the school WITHOUT any token field', school.status === 200 && !('setupToken' in school.body.data) && !('setupTokenExpiresAt' in school.body.data) && !JSON.stringify(school.body).includes('stk_'));
       const me = await call('GET', '/api/admin/me', { cookie: (await login(A.id, aAdmin.email)).cookie });
@@ -367,10 +372,16 @@ async function main(): Promise<void> {
       // (c) rotating a still-valid unused token invalidates it
       const I = await createSchool('I');
       everyToken.push(I.token);
-      const second = await issueSetupTokenForSchool(rawPrisma as unknown as PrismaClient, { schoolId: I.id, confirmCode: I.code, ttlHours: 24 });
+      const iBefore = await tokenRow(I.id);
+      const silent = await issueSetupTokenForSchool(rawPrisma as unknown as PrismaClient, { schoolId: I.id, confirmCode: I.code, ttlHours: 24 });
+      check('a PENDING code is never replaced silently: without the recovery flag the command is refused (INVITATION_PENDING) and the row is untouched', !silent.ok && silent.reason === 'INVITATION_PENDING' && (await tokenRow(I.id))?.tokenHash === iBefore?.tokenHash);
+      const second = await issueSetupTokenForSchool(rawPrisma as unknown as PrismaClient, { schoolId: I.id, confirmCode: I.code, ttlHours: 24, replacePending: true });
       if (!second.ok) throw new Error('recovery failed');
       everyToken.push(second.token);
-      check('rotating an UNUSED token (replaced: UNUSED) makes the old one invalid at once; the new one works', second.replaced === 'UNUSED' && (await register(I.id, I.token)).status === 401 && (await register(I.id, second.token, { email: 'i-owner@bootstrap.test' })).status === 201);
+      const rotationEvent = await prisma.platformAuditEvent.findFirst({ where: { schoolId: I.id, action: 'REGISTRATION_INVITATION_REGENERATED' }, orderBy: { createdAt: 'desc' } });
+      check('with --replace-pending (replaced: PENDING) the old code is invalid at once, the new one works, and the rotation is AUDITED (SYSTEM, operator-cli, replacedPending, no code)',
+        second.replaced === 'PENDING' && rotationEvent?.actorType === 'SYSTEM' && (rotationEvent.metadata as { via?: string; replacedPending?: boolean }).via === 'operator-cli' && (rotationEvent.metadata as { replacedPending?: boolean }).replacedPending === true
+        && !JSON.stringify(rotationEvent).includes(second.token) && (await register(I.id, I.token)).status === 401 && (await register(I.id, second.token, { email: 'i-owner@bootstrap.test' })).status === 201);
 
       // (d) refusals change nothing
       const J = await createSchool('J');
@@ -400,7 +411,7 @@ async function main(): Promise<void> {
       // (f) two operators at once
       const L = await createSchool('L');
       everyToken.push(L.token);
-      const both = await Promise.all([1, 2].map(() => issueSetupTokenForSchool(rawPrisma as unknown as PrismaClient, { schoolId: L.id, confirmCode: L.code, ttlHours: 24 })));
+      const both = await Promise.all([1, 2].map(() => issueSetupTokenForSchool(rawPrisma as unknown as PrismaClient, { schoolId: L.id, confirmCode: L.code, ttlHours: 24, replacePending: true })));
       const tokens = both.flatMap((r) => (r.ok ? [r.token] : []));
       tokens.forEach((t) => everyToken.push(t));
       const works = await Promise.all(tokens.map(async (t, i) => (await register(L.id, t, { email: `l-owner${i}@bootstrap.test` })).status));
@@ -424,6 +435,8 @@ async function main(): Promise<void> {
       const nBefore = await tokenRow(N.id);
       const refusedRun = run(['--school-id', N.id, '--confirm-code', 'WRONG-CODE']);
       check('THE COMMAND with a wrong confirmation: exit 3, NOTHING on stdout, and the school\'s token is unchanged', refusedRun.status === 3 && refusedRun.stdout === '' && /does not match/.test(refusedRun.stderr) && (await tokenRow(N.id))?.tokenHash === nBefore?.tokenHash);
+      const pendingRun = run(['--school-id', N.id, '--confirm-code', confirm(N)]);
+      check('THE COMMAND for a school whose code is still PENDING: exit 3, nothing on stdout, the refusal names --replace-pending, and the token is unchanged', pendingRun.status === 3 && pendingRun.stdout === '' && /PENDING/.test(pendingRun.stderr) && /--replace-pending/.test(pendingRun.stderr) && (await tokenRow(N.id))?.tokenHash === nBefore?.tokenHash, pendingRun.stderr.slice(0, 200));
       const adminRun = run(['--school-id', M.id, '--confirm-code', confirm(M)]);
       check('THE COMMAND for a school that already has an admin: exit 3, nothing printed on stdout, refusal explains POST /api/admins', adminRun.status === 3 && adminRun.stdout === '' && /already has an administrator/.test(adminRun.stderr) && /POST \/api\/admins/.test(adminRun.stderr));
       // CANARY PASSWORD. The disposable database has NO password, so the earlier host/user/password check proves nothing about password leakage: an empty password is trivially "not in the output".
@@ -471,14 +484,17 @@ async function main(): Promise<void> {
     // =================================================================================================================
     section('11. Rate limits');
     {
+      // registration is limited PER SCHOOL (10 an hour) under a platform-wide ceiling, never per client address (src/middleware/registration-rate-limit.ts)
       const R = await createSchool('rate');
       everyToken.push(R.token);
-      const ip = `198.18.${RUN_IP >> 8 & 255}.${RUN_IP & 255}`; // new for every run: the counters persist
+      await resetRegistrationLimits(prisma);
       const statuses: number[] = [];
-      for (let i = 0; i < 3; i++) statuses.push((await register(R.id, generateSetupToken(), {}, ip)).status);
-      const fourth = await register(R.id, R.token, { email: 'rate-owner@bootstrap.test' }, ip);
-      check('registration is limited to 3 per client per hour: three refused attempts (401), then the 4th is 429', statuses.join() === '401,401,401' && fourth.status === 429, `${statuses.join()} ${fourth.status}`);
-      check('...the 429 happened BEFORE the token was looked at: the valid token is still unused and works from another client', (await tokenRow(R.id))?.consumedAt === null && (await register(R.id, R.token, { email: 'rate-owner@bootstrap.test' })).status === 201);
+      for (let i = 0; i < 10; i++) statuses.push((await rawRegister(R.id, generateSetupToken())).status);
+      const eleventh = await rawRegister(R.id, R.token, { email: 'rate-owner@bootstrap.test' });
+      check('registration is limited to 10 per school per hour, whatever the client address: ten refused attempts (401), then the 11th is 429', statuses.every((st) => st === 401) && eleventh.status === 429, `${statuses.join()} ${eleventh.status}`);
+      const R2 = await createSchool('rate-2');
+      everyToken.push(R2.token);
+      check('...the 429 happened BEFORE the code was looked at (still unused), and ANOTHER school registers normally', (await tokenRow(R.id))?.consumedAt === null && (await register(R2.id, R2.token, { email: 'rate-owner2@bootstrap.test' })).status === 201);
       const sIp = `198.19.${RUN_IP >> 8 & 255}.${RUN_IP & 255}`; // school creation counters are shared (PostgreSQL) and persist: new for every run
       const made = [];
       for (let i = 1; i <= 4; i++) made.push(await call('POST', '/api/schools', { body: { name: `rate ${i}`, code: `M11BT_${RUN}_RATE${i}`.toUpperCase(), schoolType: 'PRIMARY' }, ip: sIp }));

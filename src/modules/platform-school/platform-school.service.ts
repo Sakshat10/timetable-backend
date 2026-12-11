@@ -1,9 +1,9 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
 import prisma from '../../config/database.js';
 import { AppError, isUniqueViolation } from '../../utils/errors.js';
-import { hashPassword } from '../../utils/password.js';
-import { generateTemporaryPassword } from '../../utils/temp-password.js';
+import { resolveSetupTokenTtlHours } from '../../config/security.js';
 import { recordAuditEvent } from '../platform-audit/platform-audit.js';
+import { issueInvitationForNewSchool, type InvitationView, type IssuedInvitation } from '../registration-invitation/registration-invitation.service.js';
 import { evaluateSchoolAccess, type AccessVerdict } from '../school-access/school-access.js';
 import { PLATFORM_LIST_DEFAULT, type CreatePlatformSchoolInput, type ListPlatformSchoolsQuery } from './platform-school.schema.js';
 
@@ -16,18 +16,17 @@ export interface SchoolAccessView { allowed: boolean; code: string | null }
 export const accessView = (verdict: AccessVerdict): SchoolAccessView => (verdict.allowed ? { allowed: true, code: null } : { allowed: false, code: verdict.code });
 export const subscriptionView = (s: { plan: string; status: string; startDate: Date; endDate: Date }): SubscriptionView => ({ plan: s.plan, status: s.status, startDate: day(s.startDate), endDate: day(s.endDate) });
 
-/** What the creation response carries. `temporaryPassword` exists ONLY here: it is not stored, not logged, not in the audit trail and no other API returns it. */
+/**
+ * What the creation response carries. `registrationInvitation.registrationCode` exists ONLY here (and in the response of a later generation): it is stored only
+ * as a SHA-256 hash, never logged, never in the audit trail, and no other API returns it.
+ */
 export interface CreatedPlatformSchool {
   schoolId: string;
   schoolName: string;
   schoolCode: string;
   schoolType: string;
-  adminId: string;
-  adminName: string;
-  adminEmail: string;
-  temporaryPassword: string;
-  mustChangePassword: true;
   subscription: SubscriptionView;
+  registrationInvitation: InvitationView & IssuedInvitation;
 }
 
 type Reader = Pick<PrismaClient, 'school'>;
@@ -52,25 +51,24 @@ export async function loadSchoolSummary(db: Reader, id: string) {
 }
 
 export class PlatformSchoolService {
-  constructor(private readonly db: PrismaClient = prisma) {}
+  constructor(
+    private readonly db: PrismaClient = prisma,
+    private readonly env: Record<string, string | undefined> = process.env
+  ) {}
 
   /**
-   * Create a school, its initial administrator, its subscription and the audit events in ONE transaction. The school id is generated here (by the database client),
-   * never supplied. The administrator gets a generated temporary password (>= 128 bits) stored only as a PBKDF2 hash, with mustChangePassword = true. No setup token is
-   * created, so the public first-admin registration cannot add a second administrator to this school. If ANY step fails (a duplicate code, a failing constraint, an audit
-   * write) everything rolls back: there is never a school without its administrator or subscription.
+   * Create a school, its subscription, its REGISTRATION INVITATION and the audit events in ONE transaction. The school id is generated here (by the database
+   * client), never supplied. No administrator is created: the school's first administrator registers on the school app with the school id and the one-time
+   * registration code returned here (POST /api/admin/register), choosing their own email and password. The code is 256 random bits, stored only as a SHA-256
+   * hash. If ANY step fails (a duplicate code, a failing constraint, an audit write) everything rolls back: there is never a school without its subscription
+   * and invitation.
    */
   async createSchool(input: CreatePlatformSchoolInput, ownerId: string): Promise<CreatedPlatformSchool> {
-    const temporaryPassword = generateTemporaryPassword();
-    const passwordHash = await hashPassword(temporaryPassword); // outside the transaction: it is slow and must not hold locks
-
+    const ttlHours = resolveSetupTokenTtlHours(this.env);
     try {
       return await this.db.$transaction(
         async (tx) => {
           const school = await tx.school.create({ data: { name: input.schoolName, code: input.shortCode, schoolType: input.schoolType } });
-          const admin = await tx.admin.create({
-            data: { schoolId: school.id, name: input.adminName, email: input.adminEmail, passwordHash, mustChangePassword: true },
-          });
           const subscription = await tx.schoolSubscription.create({
             data: {
               schoolId: school.id,
@@ -80,12 +78,10 @@ export class PlatformSchoolService {
               endDate: asDate(input.subscriptionEndDate),
             },
           });
+          const issued = await issueInvitationForNewSchool(tx, school.id, ttlHours);
 
           const actor = { actorType: 'PLATFORM_OWNER' as const, actorId: ownerId, schoolId: school.id };
           await recordAuditEvent(tx, { ...actor, action: 'SCHOOL_CREATED', targetType: 'SCHOOL', targetId: school.id, metadata: { code: school.code, schoolType: school.schoolType } });
-          await recordAuditEvent(tx, { ...actor, action: 'SCHOOL_ADMIN_CREATED', targetType: 'ADMIN', targetId: admin.id, metadata: { adminEmail: admin.email } });
-          // the EVENT of issuing temporary credentials; the password itself is never recorded
-          await recordAuditEvent(tx, { ...actor, action: 'TEMP_CREDENTIALS_ISSUED', targetType: 'ADMIN', targetId: admin.id, metadata: { firstSignInChangeRequired: true } });
           await recordAuditEvent(tx, {
             ...actor,
             action: 'SUBSCRIPTION_INITIALIZED',
@@ -93,25 +89,23 @@ export class PlatformSchoolService {
             targetId: subscription.id,
             metadata: { plan: subscription.plan, subscriptionStatus: subscription.status, startDate: day(subscription.startDate), endDate: day(subscription.endDate) },
           });
+          // the EVENT of issuing the invitation; the code itself is never recorded
+          await recordAuditEvent(tx, { ...actor, action: 'REGISTRATION_INVITATION_CREATED', targetType: 'SCHOOL', targetId: school.id, metadata: { expiresAt: issued.expiresAt } });
 
           return {
             schoolId: school.id,
             schoolName: school.name,
             schoolCode: school.code,
             schoolType: school.schoolType,
-            adminId: admin.id,
-            adminName: admin.name,
-            adminEmail: admin.email,
-            temporaryPassword,
-            mustChangePassword: true as const,
             subscription: subscriptionView(subscription),
+            registrationInvitation: issued,
           };
         },
         { maxWait: 10_000, timeout: 20_000 }
       );
     } catch (error) {
-      // The only unique values this transaction can collide on are the school code (the administrator and the subscription belong to a brand-new school id).
-      // The driver adapter does not always name the constraint in error.meta, so a unique violation here IS a duplicate code.
+      // The only unique values this transaction can collide on are the school code (the subscription and the invitation belong to a brand-new school id; the
+      // invitation hash is 256 random bits). The driver adapter does not always name the constraint in error.meta, so a unique violation here IS a duplicate code.
       if (isUniqueViolation(error)) throw new AppError(409, 'School code already exists');
       throw error;
     }

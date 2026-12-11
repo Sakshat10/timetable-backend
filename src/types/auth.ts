@@ -4,7 +4,8 @@ export interface AuthenticatedAdmin {
   id: string;
   schoolId: string;
   email: string;
-  name: string;
+  /** null when the administrator registered with an invitation code without giving a name. */
+  name: string | null;
   /** True while the admin still has a temporary password: the session may only use the password-change flow (enforced in authMiddleware). */
   mustChangePassword: boolean;
 }

@@ -9,6 +9,7 @@
 //   F  TWO independent API instances (separate Prisma clients and pools) enforce ONE limit, under concurrency
 //   G  store outage: fail CLOSED (503, logged, sanitised), a hung store times out, fail OPEN only when explicitly configured, never silent
 //   H  nothing leaks: no key, hash, count or identifier in any response
+import './test-fixtures/require-disposable-db.js'; // MUST stay the first import: it proves the disposable database (and switches dotenv off) before anything else can run
 import pg from 'pg';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { PrismaPg } from '@prisma/adapter-pg';

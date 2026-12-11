@@ -37,6 +37,13 @@ export async function registerSwagger(app: FastifyInstance, settings: Record<str
         { name: 'Health', description: 'Health check endpoints' },
         { name: 'School', description: 'School management endpoints' },
         { name: 'Admin', description: 'Admin authentication endpoints' },
+        { name: 'Platform Schools', description: 'Owner-controlled school creation and inspection (platform owner only)' },
+        { name: 'Platform Subscriptions', description: "Owner management of a school's subscription: create, change plan/status/dates, extend (platform owner only; never changes the school account)" },
+        { name: 'Platform School Admins', description: "Owner management of a school's administrators: list, view, deactivate, reactivate, reset temporary password (platform owner only)" },
+        { name: 'Platform Analytics', description: 'Database-derived platform counts (UTC); no revenue (platform owner only)' },
+        { name: 'Platform Audit', description: 'Read-only platform audit log with filters and paging (platform owner only)' },
+        { name: 'Platform Health', description: 'Backend, database and solver status for the owner console (platform owner only)' },
+        { name: 'Platform Auth', description: 'Platform owner authentication (a separate identity and cookie from school admins; the owner is created only by the operator CLI)' },
         { name: 'Academic Year', description: 'Academic year management endpoints' },
         { name: 'Grade', description: 'Grade management endpoints' },
         { name: 'Stream', description: 'Stream management endpoints (optional grade subdivisions)' },
@@ -59,6 +66,12 @@ export async function registerSwagger(app: FastifyInstance, settings: Record<str
       ],
       components: {
         securitySchemes: {
+          ownerCookieAuth: {
+            type: 'apiKey',
+            in: 'cookie',
+            name: 'owner_session',
+            description: 'Platform-owner session cookie (HTTP-only, set by POST /api/platform/auth/login; named __Host-owner_session in production). Separate from the school cookie.',
+          },
           cookieAuth: {
             type: 'apiKey',
             in: 'cookie',

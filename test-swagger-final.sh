@@ -3,7 +3,8 @@
 # Final Swagger Implementation Verification
 # Quick regression test focusing on critical functionality
 
-API_URL="${BASE_URL:-http://localhost:4000}"  # BASE_URL overrides the port (never run these against a server you did not start)
+API_URL="${BASE_URL:-http://localhost:4010}"  # the disposable e2e backend only (never 4000, the developer's own server)
+. "$(dirname "$0")/test-fixtures/require-e2e-server.sh" "$API_URL"  # GUARD: refuses (exit 2) unless this is the disposable e2e backend; must stay before the first request
 GREEN='\033[0;32m'
 RED='\033[0;31m'
 BLUE='\033[0;34m'

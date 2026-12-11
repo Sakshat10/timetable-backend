@@ -1,7 +1,7 @@
 // Deleting a timetable version: drafts as before; a PUBLISHED or ARCHIVED version only after explicit confirmation, never over substitution history, never publishing anything in its place.
 // buildApp() + app.inject(), real database (disposable local one only), test schools only.
 //   source <guard>/local_test_env.sh && npx tsx test-timetable-version-delete-api.ts
-import 'dotenv/config';
+import './test-fixtures/require-disposable-db.js'; // MUST stay the first import: it proves the disposable database (and switches dotenv off) before anything else can run
 import './test-fixtures/test-security-env.js';
 import { createHash } from 'node:crypto';
 import { buildApp } from './src/app.js';

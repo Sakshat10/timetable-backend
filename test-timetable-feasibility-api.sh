@@ -3,7 +3,7 @@
 # Module 10 — Timetable feasibility API tests (self-contained)
 # =============================================================================
 # Usage:   ./test-timetable-feasibility-api.sh            (server must be running)
-#          BASE_URL=http://localhost:4000 FAIL_FAST=0 ./test-timetable-feasibility-api.sh
+#          BASE_URL=http://127.0.0.1:4010 FAIL_FAST=0 ./test-timetable-feasibility-api.sh
 #
 # Bootstraps its own data through the public API, with no pre-existing credentials:
 #   POST /api/schools -> POST /api/admin/register -> POST /api/admin/login
@@ -24,6 +24,7 @@
 set -uo pipefail
 
 BASE_URL="${BASE_URL:-http://localhost:4010}"
+. "$(dirname "$0")/test-fixtures/require-e2e-server.sh" "$BASE_URL"  # GUARD: refuses (exit 2) unless this is the disposable e2e backend; must stay before the first request
 FAIL_FAST="${FAIL_FAST:-1}"
 SNAPSHOT_ROUNDS="${SNAPSHOT_ROUNDS:-8}"
 

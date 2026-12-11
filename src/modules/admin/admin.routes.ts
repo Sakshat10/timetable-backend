@@ -1,7 +1,7 @@
 import { type FastifyInstance, type FastifySchemaCompiler } from 'fastify';
 import { adminController } from './admin.controller.js';
 import { authMiddleware } from '../../middleware/auth.middleware.js';
-import { loginThrottle, registrationRateLimiter } from '../../middleware/auth-rate-limits.js';
+import { loginThrottle, passwordChangeRateLimiter, registrationRateLimiter } from '../../middleware/auth-rate-limits.js';
 import { type CreateAdminInput, type LoginAdminInput, type RegisterAdminInput } from './admin.schema.js';
 
 // POST /admins validates with Zod in the controller (strict: unknown fields such as schoolId are a 400 in the standard envelope), not with
@@ -98,6 +98,11 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
             success: { type: 'boolean' },
             message: { type: 'string' },
           },
+        },
+        403: {
+          description: 'The credentials are right but the school may not sign in: code SCHOOL_SUSPENDED, SUBSCRIPTION_EXPIRED, SUBSCRIPTION_NOT_STARTED, SUBSCRIPTION_CANCELLED or SUBSCRIPTION_SUSPENDED',
+          type: 'object',
+          properties: { success: { type: 'boolean' }, message: { type: 'string' }, code: { type: 'string' } },
         },
         429: {
           description: 'Rate limit exceeded',
@@ -203,6 +208,7 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
               properties: {
                 id: { type: 'string', format: 'uuid' },
                 schoolId: { type: 'string', format: 'uuid' },
+                mustChangePassword: { type: 'boolean', description: 'true while the admin still has a temporary password: the session can only change the password (every other school API answers 403 PASSWORD_CHANGE_REQUIRED)' },
                 name: { type: 'string' },
                 email: { type: 'string', format: 'email' },
                 createdAt: { type: 'string', format: 'date-time' },
@@ -254,6 +260,46 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
     handler: adminController.logout.bind(adminController),
   });
 
+  // POST /admin/change-password - the caller's own password (also the forced change of a temporary password)
+  app.post('/admin/change-password', {
+    schema: {
+      tags: ['Admin'],
+      summary: 'Change the signed-in admin\'s password',
+      description:
+        'Changes the CALLER\'S OWN password; needs the current one. This is also the only action (besides GET /api/admin/me) a session may take while it has a temporary password ' +
+        '(`mustChangePassword: true`, issued when the platform owner created the school): every other school API answers 403 with code PASSWORD_CHANGE_REQUIRED until this succeeds. ' +
+        'On success the new password replaces the old one, `mustChangePassword` is cleared and every OTHER session of this admin is signed out (this one stays). ' +
+        'The new password follows the usual rules (8-100 characters, upper case, lower case, number), must differ from the current one and be confirmed. Rate-limited to 10 per admin per 15 minutes.',
+      security: [{ cookieAuth: [] }],
+      body: {
+        type: 'object',
+        required: ['currentPassword', 'newPassword', 'confirmPassword'],
+        properties: {
+          currentPassword: { type: 'string', maxLength: 100 },
+          newPassword: { type: 'string', minLength: 8, maxLength: 100 },
+          confirmPassword: { type: 'string', maxLength: 100 },
+        },
+      },
+      response: {
+        200: {
+          description: 'Password changed',
+          type: 'object',
+          properties: {
+            success: { type: 'boolean' },
+            message: { type: 'string' },
+            data: { type: 'object', properties: { mustChangePassword: { type: 'boolean' }, otherSessionsRevoked: { type: 'integer' } } },
+          },
+        },
+        400: { description: 'Validation failed (wrong current password, weak or unconfirmed new password)', type: 'object', properties: { success: { type: 'boolean' }, message: { type: 'string' }, errors: { type: 'object', additionalProperties: true } } },
+        401: { description: 'Authentication required', type: 'object', properties: { success: { type: 'boolean' }, message: { type: 'string' } } },
+        429: { description: 'Too many attempts', type: 'object', properties: { success: { type: 'boolean' }, message: { type: 'string' } } },
+      },
+    },
+    validatorCompiler: deferToZodValidator,
+    preHandler: [authMiddleware, passwordChangeRateLimiter],
+    handler: adminController.changePassword.bind(adminController),
+  });
+
   // GET /admin/me - Get current admin
   app.get('/admin/me', {
     schema: {
@@ -273,6 +319,7 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
               properties: {
                 id: { type: 'string', format: 'uuid' },
                 schoolId: { type: 'string', format: 'uuid' },
+                mustChangePassword: { type: 'boolean', description: 'true while the admin still has a temporary password: the session can only change the password (every other school API answers 403 PASSWORD_CHANGE_REQUIRED)' },
                 name: { type: 'string' },
                 email: { type: 'string', format: 'email' },
               },

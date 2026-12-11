@@ -1,7 +1,7 @@
 // Module 11 - Phase 6: the REAL server process (src/server.ts) over real HTTP: the runner is started by server.ts, a generation
 // is queued through the API and completed by that runner with the real Python solver, and SIGTERM stops the server cleanly.
 // Also: GENERATION_RUNNER_ENABLED=false gives an API-only instance that queues but never solves.
-import 'dotenv/config';
+import './test-fixtures/require-disposable-db.js'; // MUST stay the first import: it proves the disposable database (and switches dotenv off) before anything else can run
 import './test-fixtures/test-security-env.js'; // a test-only COOKIE_SECRET (production mode refuses the placeholder in .env)
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { adminService } from './src/modules/admin/admin.service.js';

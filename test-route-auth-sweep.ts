@@ -1,12 +1,13 @@
 // Every registered route is called WITHOUT a session (and with a malformed and an unknown session cookie): each must answer 401 and touch nothing,
 // except the explicit allowlist of public routes. A new route that forgets authentication fails this test.
 // Run: bash e2e/dashboard/e2e.sh exec npx tsx test-route-auth-sweep.ts
+import './test-fixtures/require-disposable-db.js'; // MUST stay the first import: it proves the disposable database (and switches dotenv off) before anything else can run (the auth hook READS the sessions table)
 import { buildApp } from './src/app.js';
 
 let pass = 0, fail = 0;
 const check = (name: string, ok: boolean, detail = ''): void => { if (ok) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ FAIL ${name}${detail ? ` -- ${detail}` : ''}`); } };
 
-const PUBLIC = new Set(['POST /api/admin/logout', 'GET /health', 'POST /api/admin/register', 'POST /api/admin/login', 'POST /api/schools']);
+const PUBLIC = new Set(['POST /api/admin/logout', 'GET /health', 'GET /health/ready', 'POST /api/admin/register', 'POST /api/admin/login', 'POST /api/schools', 'POST /api/platform/auth/login']);
 const UUID = '00000000-0000-4000-8000-000000000001';
 
 function routesOf(tree: string): Array<{ method: string; url: string }> {
@@ -37,7 +38,8 @@ for (const r of routes) {
   for (const cookie of [undefined, 'session_token=not-a-real-token', `session_token=${'a'.repeat(64)}`]) {
     const res = await app.inject({
       method: r.method as 'GET', url: r.url, remoteAddress: '203.0.113.9',
-      ...(cookie ? { headers: { cookie } } : {}),
+      // owner routes: the Origin check runs before authentication, so send the allowed development origin and the OWNER cookie name (the school name proves nothing there)
+      headers: { ...(r.url.startsWith('/api/platform/') ? { origin: 'http://localhost:3001' } : {}), ...(cookie ? { cookie: r.url.startsWith('/api/platform/') ? cookie.replace('session_token=', 'owner_session=') : cookie } : {}) },
       ...(['POST', 'PUT', 'PATCH'].includes(r.method) ? { payload: {} as never } : {}),
     });
     if (res.statusCode !== 401) problems.push(`${key} [${cookie ? 'bad cookie' : 'no cookie'}] -> ${res.statusCode}`);

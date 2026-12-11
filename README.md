@@ -23,6 +23,9 @@ The frontend lives in a separate repository. This repository contains the API, t
   published versions are immutable history; a draft whose configuration changed since generation is reported as stale.
 - **Substitutions**: teacher absences, cover requests, automatic and manual substitute assignment with a school-level policy
   for four consecutive periods, and a history of events.
+- **Platform owner authentication**: a separate identity from school admins (own tables, cookie and `/api/platform/*` routes): `POST /api/platform/auth/login`, `POST /api/platform/auth/logout`, `GET /api/platform/auth/me`. Owners can change their own password (`POST /api/platform/auth/change-password`, which signs them out everywhere). Owners are created, recovered, deactivated and signed out only with operator commands (`npm run owner:create`, `npm run owner:manage`); there is no registration endpoint and no public reset. Owner operations are rate limited per owner and the owner audit trail is append-only. See `src/modules/platform-auth/README.md` and `docs/owner-security-operations.md`.
+- **Owner-controlled school creation**: `POST /api/platform/schools` (owner session only) creates a school, its first administrator and its subscription in one transaction and returns a one-time temporary password; `GET /api/platform/schools` and `GET /api/platform/schools/:id` list and show schools (search, paging, status and subscription filters; never credentials). The first sign-in with that password is restricted by the backend to `POST /api/admin/change-password` until the password is replaced. A school can be suspended and a subscription can end: both are enforced on login and on every request of an open session. See `src/modules/platform-school/README.md`.
+- **Platform owner operations**: owner-only APIs under `/api/platform/`: suspend and reactivate a school (`PATCH /schools/:id/suspend|reactivate`), manage its subscription (`GET|POST|PATCH /schools/:id/subscription`, `POST .../subscription/extend`), manage its administrators (list, view, deactivate, reactivate, reset the temporary password), `GET /analytics`, `GET /audit-events` and `GET /health`. A suspension takes effect on open sessions at once; reactivating never overrides an expired subscription. See `src/modules/platform-operations/README.md`.
 - **API documentation**: Swagger UI at `/documentation` and the OpenAPI document at `/documentation/json`, served only in development and test. Elsewhere (including production on Render) they are off unless `ENABLE_API_DOCS=true`. To try protected routes, call `POST /api/admin/login` from the page: the browser keeps the session cookie.
 
 ## Tech stack
@@ -59,6 +62,9 @@ cp .env.example .env     # then edit .env
 | `NODE_ENV`, `LOG_LEVEL` | Environment and log level (`LOG_LEVEL` defaults to `info`) |
 | `COOKIE_SECRET` | Session cookie secret; required outside development/test (at least 32 random characters) |
 | `FRONTEND_URL` | Allowed CORS origin (default `http://localhost:3000`) |
+| `PLATFORM_ADMIN_URL` | Origin of the platform-owner console: the only origin allowed to call `/api/platform/*`, and the `Origin` its state-changing requests must carry (default `http://localhost:3001` in development; unset in production refuses owner mutations) |
+| `PUBLIC_SCHOOL_REGISTRATION` | Serves the deprecated public `POST /api/schools`. **Unset = `disabled` everywhere except development/test** (fail closed): it answers `410 Gone` and only the platform owner can create schools. Production serves it only with an explicit `enabled` (startup warning) |
+| `SUBSCRIPTION_GRACE_DAYS` | Whole days (0-90, default 0) an ACTIVE/TRIAL subscription keeps working after its end date |
 | `TRUST_PROXY` | Set when the API runs behind a reverse proxy, so rate limits use the real client address |
 | `SETUP_TOKEN_TTL_HOURS` | Lifetime of a school's first-admin setup token (default 24) |
 | `RATE_LIMIT_SCHOOL_REQUESTS_PER_MINUTE` | Authenticated requests per school per minute, per process (default 600) |
@@ -127,7 +133,7 @@ npm start          # run the compiled build
 npm run typecheck  # type-check without emitting
 ```
 
-Health check: `GET /health`. Swagger UI: `http://localhost:4000/documentation` (development and test only; set `ENABLE_API_DOCS=true` to serve it elsewhere).
+Health checks: `GET /health` (liveness, no database) and `GET /health/ready` (readiness, one `SELECT 1`; 503 when the database is unreachable). Render's health check path should be `/health`; use `/health/ready` for monitors and deploy smoke tests (`docs/owner-security-operations.md`, section 8). Deployment architecture, proxy verification, solver provisioning, migration runbook and the production environment matrix: [docs/deployment-readiness.md](docs/deployment-readiness.md) (an audit, not a deployment). Swagger UI: `http://localhost:4000/documentation` (development and test only; set `ENABLE_API_DOCS=true` to serve it elsewhere).
 
 To issue a new setup token for a school whose token expired or that has no admin yet:
 `npm run setup-token -- --school-id <uuid> --confirm-code <school code> [--ttl-hours <1-168>]`
@@ -156,7 +162,7 @@ rules, for example [substitution](src/modules/substitution/README.md) and
 [schedule-config](src/modules/schedule-config/README.md).
 
 API responses use the envelope `{ "success": boolean, "message": string, "data"?: ..., "errors"?: ... }`
-(`GET /health` returns `{ "status": "ok", "timestamp": ... }`).
+(`GET /health` returns `{ "status": "ok", "timestamp": ... }`; `GET /health/ready` returns `{ "status": "ready"|"unavailable", "timestamp": ... }`).
 
 ## Testing
 
@@ -172,11 +178,12 @@ NODE_ENV=production npx tsx test-security-hardening.ts
 cd solver && .venv/bin/python -m unittest discover -s tests -t .
 ```
 
-The `test-*.sh` scripts call a running server with `curl` and `jq` (`BASE_URL` overrides the address).
-API and database tests run the app against a real database and **refuse to run unless `DATABASE_URL` is a local
-`*_test` database**. Create a disposable database for them; never point them at a development or production database.
-`e2e/dashboard/e2e.sh` can create, migrate and seed such a database and start a backend on port 4010; see
-[e2e/dashboard/README.md](e2e/dashboard/README.md).
+Tests that use a database run **only against the disposable local database** `timetable_dashboard_e2e_test`, through
+`bash e2e/dashboard/e2e.sh exec npx tsx <test>.ts`. Each starts with a guard that exits `2` unless `DATABASE_URL` comes from the
+process environment (never `.env`), is a loopback URL for that database, and the server itself proves its identity; no test loads a `.env` file.
+The `test-*.sh` scripts call a running server with `curl` and `jq` and accept only the disposable backend on port 4010
+(`bash e2e/dashboard/e2e.sh start`). `e2e/dashboard/e2e.sh` creates, migrates and seeds the database; see
+[e2e/dashboard/README.md](e2e/dashboard/README.md) and [docs/test-database-safety.md](docs/test-database-safety.md).
 
 ## Further documentation
 

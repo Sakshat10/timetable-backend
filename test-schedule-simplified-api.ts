@@ -1,6 +1,6 @@
 // The simplified school schedule: working days + teaching periods per day + exactly ONE break (the period it comes after). No clock times.
 //   e2e/dashboard/e2e.sh exec node_modules/.bin/tsx test-schedule-simplified-api.ts      (disposable local database ONLY)
-import 'dotenv/config';
+import './test-fixtures/require-disposable-db.js'; // MUST stay the first import: it proves the disposable database (and switches dotenv off) before anything else can run
 import './test-fixtures/test-security-env.js';
 import { readFileSync } from 'node:fs';
 import { buildApp } from './src/app.js';

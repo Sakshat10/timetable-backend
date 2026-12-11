@@ -1,7 +1,7 @@
 // List and expensive-query bounds: every school-scoped list has a row ceiling (5 000), the lists that can grow large take limit/offset, a response that reaches the
 // ceiling says so (X-Result-Truncated), the curriculum overview refuses a year too large to summarise, and includeStaleness is limited in versions assessed and in rate.
 // Run: E2E_NODE_ENV=production bash e2e/dashboard/e2e.sh exec npx tsx test-list-bounds.ts   (disposable database only)
-import 'dotenv/config';
+import './test-fixtures/require-disposable-db.js'; // MUST stay the first import: it proves the disposable database (and switches dotenv off) before anything else can run
 import './test-fixtures/test-security-env.js';
 import { randomUUID } from 'node:crypto';
 import { buildApp } from './src/app.js';

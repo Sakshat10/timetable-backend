@@ -1,6 +1,6 @@
 // Module 11 - Phase 7A / 7D: the publishing schema (columns, constraints, indexes, foreign keys) and the database-level behaviour of
 // moves, swaps, locks and publishing, including real concurrency, against the real PostgreSQL. Test schools only; cleaned up at the end.
-import 'dotenv/config'; // first: the database pool is created when a module imports src/config/database.ts
+import './test-fixtures/require-disposable-db.js'; // MUST stay the first import: it proves the disposable database (and switches dotenv off) before anything else can run
 import { AppError } from './src/utils/errors.js';
 import { GenerationRunner } from './src/modules/timetable-generation/timetable-generation.runner.js';
 import { DEFAULT_TIME_POLICY } from './src/modules/timetable-generation/timetable-generation.time-policy.js';
@@ -86,7 +86,7 @@ async function main(): Promise<void> {
       const entryCols = await prisma.$queryRaw<Array<{ column_name: string }>>`SELECT column_name FROM information_schema.columns WHERE table_name = 'timetable_entries' ORDER BY ordinal_position`;
       check('timetable_entries is untouched (exactly its Phase 4 columns)', JSON.stringify(entryCols.map((c) => c.column_name)) === JSON.stringify(['id', 'versionId', 'sectionId', 'subjectId', 'teacherId', 'subjectRequirementId', 'dayOfWeek', 'periodNumber', 'source', 'isLocked']), entryCols.map((c) => c.column_name).join(','));
       const mig = await prisma.$queryRaw<Array<{ migration_name: string; finished_at: Date | null }>>`SELECT migration_name, finished_at FROM _prisma_migrations ORDER BY migration_name`;
-      check('the migration is recorded as applied, after the Phase 4 migration (the Phase 7F-0 and the security Phase 2 setup-token migration and the two later additive migrations follow it)', mig.length === 23 && mig[8]!.migration_name === '20261008120000_add_timetable_publishing' && mig[8]!.finished_at !== null && mig[9]!.migration_name === '20261010100000_add_clone_provenance_and_period_times' && mig[9]!.finished_at !== null && mig[10]!.migration_name === '20261012120000_add_school_setup_tokens' && mig[10]!.finished_at !== null && mig[11]!.migration_name === '20261021090000_add_teacher_subject_grade_scope' && mig[12]!.migration_name === '20261022090000_add_teacher_bulk_requests' && mig[13]!.migration_name === '20261023090000_add_substitutions' && mig[14]!.migration_name === '20261024090000_add_curriculum_scope' && mig[14]!.finished_at !== null && mig[15]!.migration_name === '20261025090000_protect_history_from_cascade' && mig[15]!.finished_at !== null && mig[16]!.migration_name === '20261026090000_protect_cover_requests_from_version_delete' && mig[16]!.finished_at !== null && mig[17]!.migration_name === '20261101090000_add_automatic_substitution' && mig[17]!.finished_at !== null && mig[18]!.migration_name === '20261102090000_add_consecutive_period_policy' && mig[18]!.finished_at !== null, String(mig.length));
+      check('the migration is recorded as applied, after the Phase 4 migration (the Phase 7F-0 and the security Phase 2 setup-token migration and the two later additive migrations follow it)', mig.length === 28 && mig[8]!.migration_name === '20261008120000_add_timetable_publishing' && mig[8]!.finished_at !== null && mig[9]!.migration_name === '20261010100000_add_clone_provenance_and_period_times' && mig[9]!.finished_at !== null && mig[10]!.migration_name === '20261012120000_add_school_setup_tokens' && mig[10]!.finished_at !== null && mig[11]!.migration_name === '20261021090000_add_teacher_subject_grade_scope' && mig[12]!.migration_name === '20261022090000_add_teacher_bulk_requests' && mig[13]!.migration_name === '20261023090000_add_substitutions' && mig[14]!.migration_name === '20261024090000_add_curriculum_scope' && mig[14]!.finished_at !== null && mig[15]!.migration_name === '20261025090000_protect_history_from_cascade' && mig[15]!.finished_at !== null && mig[16]!.migration_name === '20261026090000_protect_cover_requests_from_version_delete' && mig[16]!.finished_at !== null && mig[17]!.migration_name === '20261101090000_add_automatic_substitution' && mig[17]!.finished_at !== null && mig[18]!.migration_name === '20261102090000_add_consecutive_period_policy' && mig[18]!.finished_at !== null, String(mig.length));
     }
 
     // ===================================================================================================================
@@ -421,9 +421,29 @@ async function main(): Promise<void> {
         ]);
         const exists = (await prisma.timetableVersion.count({ where: { id: vr } })) === 1;
         const st = exists ? await statusOf(vr) : 'GONE';
-        const ok = (pub === 'OK' && del === 'HTTP_409' && st === 'PUBLISHED') || (del === 'OK' && (pub === 'HTTP_404') && st === 'GONE');
+        // Exactly one of the two wins, and the loser gets its own stable refusal. Which one wins is NOT deterministic (that is what a race is), so both orders are allowed:
+        //   publish wins -> the delete is refused CONFIRMATION_REQUIRED: a published version is deleted only with the explicit confirmation body, and the draft-delete
+        //                   path deletes `WHERE status = 'DRAFT'`, so a version published in between is never removed by it (the version stays PUBLISHED);
+        //   delete wins  -> the publish finds no version (404) and nothing is left.
+        // (This used to expect HTTP_409 for the refused delete. The service has refused with the VersionRuleError code CONFIRMATION_REQUIRED, which the helper reports as the
+        // code, ever since deletion of a published version needed confirmation, so that expectation held only on the runs where the delete happened to win.)
+        const ok = (pub === 'OK' && del === 'CONFIRMATION_REQUIRED' && st === 'PUBLISHED') || (del === 'OK' && (pub === 'HTTP_404') && st === 'GONE');
         check(`publish vs delete, round ${round + 1}: serialised on the version row (${pub} / ${del}, ${st})`, ok, `${pub}/${del}/${st}`);
         check('...and no published version is ever deleted, no deleted version is published', st === 'PUBLISHED' || (st === 'GONE' && (await prisma.timetableVersion.count({ where: { academicYearId: yr.yearId, status: 'PUBLISHED' } })) === 0));
+      }
+
+      // ---- 7.5b the same two outcomes, forced in each order (no concurrency, so no timing): whichever wins in the race above must be exactly this
+      {
+        const yPub = await mkYear('cc5-pub');
+        const vPub = await generate(yPub);
+        const pubFirst = await outcome(() => publisher.publish({ id: world.adminId, schoolId: world.schoolId }, vPub, { expectedRevision: 1, expectedPublishedVersionId: null }));
+        const delAfterPub = await outcome(() => timetableVersionService.delete(world.schoolId, vPub));
+        check('publish first, then an unconfirmed delete: the delete is refused CONFIRMATION_REQUIRED and the version stays PUBLISHED', pubFirst === 'OK' && delAfterPub === 'CONFIRMATION_REQUIRED' && (await statusOf(vPub)) === 'PUBLISHED', `${pubFirst}/${delAfterPub}`);
+        const yDel = await mkYear('cc5-del');
+        const vDel = await generate(yDel);
+        const delFirst = await outcome(() => timetableVersionService.delete(world.schoolId, vDel));
+        const pubAfterDel = await outcome(() => publisher.publish({ id: world.adminId, schoolId: world.schoolId }, vDel, { expectedRevision: 1, expectedPublishedVersionId: null }));
+        check('delete first, then a publish: the publish gets 404 and nothing is published', delFirst === 'OK' && pubAfterDel === 'HTTP_404' && (await prisma.timetableVersion.count({ where: { id: vDel } })) === 0 && (await prisma.timetableVersion.count({ where: { academicYearId: yDel.yearId, status: 'PUBLISHED' } })) === 0, `${delFirst}/${pubAfterDel}`);
       }
 
       // ---- 7.6 many drafts of ONE year published concurrently: exactly one published version

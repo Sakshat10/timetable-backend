@@ -3,7 +3,7 @@
 // cascade) and verifies that nothing of the test remains and that no pre-existing row changed.
 //
 // Run with   NODE_ENV=production npx tsx test-timetable-generation-db.ts      (production: no per-query logging)
-import 'dotenv/config';
+import './test-fixtures/require-disposable-db.js'; // MUST stay the first import: it proves the disposable database (and switches dotenv off) before anything else can run
 import { randomUUID } from 'node:crypto';
 import prisma from './src/config/database.js';
 

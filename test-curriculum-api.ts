@@ -2,7 +2,7 @@
 // requirements, and how readiness and generation consume it (including stale drafts and an untouched published timetable).
 // buildApp() + app.inject(), real database (disposable local one only), test schools only.
 //   source <guard>/local_test_env.sh && npx tsx test-curriculum-api.ts
-import 'dotenv/config';
+import './test-fixtures/require-disposable-db.js'; // MUST stay the first import: it proves the disposable database (and switches dotenv off) before anything else can run
 import './test-fixtures/test-security-env.js';
 import { createHash } from 'node:crypto';
 import { buildApp } from './src/app.js';

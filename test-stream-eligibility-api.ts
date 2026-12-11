@@ -1,7 +1,7 @@
 // Stream-level teacher eligibility through the real API (buildApp + app.inject) on the disposable database: CRUD, validation, school isolation, the redundancy
 // and precedence rules, the dependents guards, and the eligibility RULES enforced on manually submitted assignments (a Commerce-only teacher can never be assigned to
 // a Science section). Run: E2E_NODE_ENV=production bash e2e/dashboard/e2e.sh exec npx tsx test-stream-eligibility-api.ts   (disposable database only)
-import 'dotenv/config';
+import './test-fixtures/require-disposable-db.js'; // MUST stay the first import: it proves the disposable database (and switches dotenv off) before anything else can run
 import './test-fixtures/test-security-env.js';
 import { randomUUID } from 'node:crypto';
 import { buildApp } from './src/app.js';

@@ -1,6 +1,7 @@
 // B-6: the session cookie is written (login) and cleared (logout) with the SAME attributes, and an unset NODE_ENV is treated as production.
 // Imports the real app but never reaches the database (logout without a cookie). Run through e2e.sh exec:
 //   bash e2e/dashboard/e2e.sh exec npx tsx test-session-cookie.ts
+import './test-fixtures/require-no-database.js'; // MUST stay the first import: this test never reaches a database (DATABASE_URL becomes a closed loopback address; no .env is loaded)
 import { buildApp } from './src/app.js';
 import { sessionCookieAttributes } from './src/config/security.js';
 

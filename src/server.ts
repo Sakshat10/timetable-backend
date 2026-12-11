@@ -2,9 +2,11 @@
 import 'dotenv/config';
 import { type FastifyInstance } from 'fastify';
 import { buildApp } from './app.js';
+import { resolveDeploymentPosture } from './config/security.js';
 import prisma from './config/database.js';
 import { getDefaultRateLimitStore } from './middleware/rate-limit.distributed.js';
 import { startRateLimitCleanup, type CleanupHandle } from './middleware/rate-limit.store.js';
+import { setDraining } from './modules/health/readiness.js';
 import { createGenerationRunnerFromEnv } from './modules/timetable-generation/timetable-generation.runner.js';
 import { registerGenerationRunner } from './modules/timetable-generation/timetable-generation.runner-handle.js';
 
@@ -20,6 +22,9 @@ let cleanup: CleanupHandle | undefined;
 
 async function start() {
   try {
+    // Refuse to start on a missing or malformed DATABASE_URL BEFORE anything connects (the error never contains the URL)
+    resolveDeploymentPosture(process.env, { requireDatabaseUrl: true });
+
     // Test database connection
     await prisma.$connect();
     console.log('✓ Database connected');
@@ -61,6 +66,7 @@ let shuttingDown = false;
 async function shutdown(reason: string, exitCode: number): Promise<void> {
   if (shuttingDown) return; // a second signal while stopping changes nothing
   shuttingDown = true;
+  setDraining(true); // /health/ready answers 503 from now on, so the proxy stops routing new traffic here while in-flight requests finish
   console.log(`\nShutting down gracefully (${reason})...`);
   // Never hang: whatever is stuck, the process ends after the deadline (a run left RUNNING is recovered by its expiring lease)
   const deadline = setTimeout(() => { console.error('Shutdown deadline reached: exiting now'); process.exit(exitCode || 1); }, SHUTDOWN_DEADLINE_MS);

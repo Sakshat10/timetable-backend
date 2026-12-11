@@ -2,7 +2,7 @@
 // database: the solver never gives a Commerce section to a Science-only teacher (and the reverse), generation is refused when a stream has nobody eligible, a pinned
 // incompatible assignment (forced into the database, bypassing the API) is rejected by readiness, generation and validation, and an unstreamed grade generates as before.
 // Run: E2E_NODE_ENV=production bash e2e/dashboard/e2e.sh exec npx tsx test-stream-eligibility-generation.ts   (disposable database only; stop the e2e backend first)
-import 'dotenv/config';
+import './test-fixtures/require-disposable-db.js'; // MUST stay the first import: it proves the disposable database (and switches dotenv off) before anything else can run
 import './test-fixtures/test-security-env.js';
 import { buildApp } from './src/app.js';
 import { adminService } from './src/modules/admin/admin.service.js';

@@ -1,6 +1,7 @@
 // B-7: the API documentation (/documentation UI, /documentation/json, its static assets) is served only in development and test, or with ENABLE_API_DOCS=true.
 // In-memory app, no database queries. Run through e2e.sh exec:
 //   bash e2e/dashboard/e2e.sh exec npx tsx test-api-docs.ts
+import './test-fixtures/require-no-database.js'; // MUST stay the first import: this test never reaches a database (DATABASE_URL becomes a closed loopback address; no .env is loaded)
 import { buildApp } from './src/app.js';
 import { apiDocsEnabled } from './src/config/swagger.js';
 
@@ -73,17 +74,17 @@ async function main(): Promise<void> {
       ['get', '/api/teacher-subjects/{teacherSubjectId}/eligibility'], ['get', '/api/teachers/{teacherId}/workload'], ['patch', '/api/teachers/{teacherId}/workload'], ['get', '/api/teacher-workloads'],
       ['post', '/api/teachers/bulk'], ['post', '/api/subjects/bulk'], ['post', '/api/grades/bulk'],
       ['get', '/api/timetable-feasibility'], ['post', '/api/timetable-generations'], ['get', '/api/timetable-versions/{id}'], ['post', '/api/timetable-versions/{id}/publish'],
-      ['get', '/api/schedule-configs'], ['get', '/api/subject-requirements'], ['get', '/api/section-subject-teachers'], ['get', '/health'],
+      ['get', '/api/schedule-configs'], ['get', '/api/subject-requirements'], ['get', '/api/section-subject-teachers'], ['get', '/health'], ['get', '/health/ready'], ['post', '/api/platform/auth/change-password'], ['post', '/api/platform/auth/login'], ['post', '/api/platform/auth/logout'], ['get', '/api/platform/auth/me'], ['post', '/api/platform/schools'], ['get', '/api/platform/schools'], ['get', '/api/platform/schools/{id}'], ['post', '/api/admin/change-password'], ['patch', '/api/platform/schools/{id}/suspend'], ['patch', '/api/platform/schools/{id}/reactivate'], ['get', '/api/platform/schools/{id}/subscription'], ['post', '/api/platform/schools/{id}/subscription'], ['patch', '/api/platform/schools/{id}/subscription'], ['post', '/api/platform/schools/{id}/subscription/extend'], ['get', '/api/platform/schools/{id}/admins'], ['post', '/api/platform/schools/{id}/admins/{adminId}/reset-password'], ['get', '/api/platform/analytics'], ['get', '/api/platform/audit-events'], ['get', '/api/platform/health'],
     ];
     const missing = IMPORTANT.filter(([m, u]) => !paths[u]?.[m]).map(([m, u]) => `${m} ${u}`);
     check(`the important routes are documented (${IMPORTANT.length} checked)`, missing.length === 0, missing.join(', '));
     const tagNames = new Set(Object.values(paths).flatMap((o) => Object.values(o).flatMap((op) => op.tags ?? [])));
-    const WANT_TAGS = ['Admin', 'School', 'Academic Year', 'Teacher', 'Teacher Subject Grade', 'Teacher Subject Stream', 'Teacher Workload', 'Grade', 'Stream', 'Section', 'Subject', 'Curriculum', 'Timetable Feasibility', 'Timetable Generation', 'Timetable Version', 'Substitution'];
+    const WANT_TAGS = ['Admin', 'School', 'Academic Year', 'Teacher', 'Teacher Subject Grade', 'Teacher Subject Stream', 'Teacher Workload', 'Grade', 'Stream', 'Section', 'Subject', 'Curriculum', 'Timetable Feasibility', 'Timetable Generation', 'Timetable Version', 'Substitution', 'Platform Auth', 'Platform Schools', 'Platform Subscriptions', 'Platform School Admins', 'Platform Analytics', 'Platform Audit', 'Platform Health'];
     check('every feature area has documented operations (by tag)', WANT_TAGS.every((t) => tagNames.has(t)), WANT_TAGS.filter((t) => !tagNames.has(t)).join(', '));
     const sch = spec.components?.securitySchemes?.cookieAuth;
     check('the authentication scheme is the real one: the session_token cookie', sch?.type === 'apiKey' && sch.in === 'cookie' && sch.name === 'session_token', JSON.stringify(sch));
     const secured = Object.entries(paths).flatMap(([u, o]) => Object.entries(o).filter(([, op]) => Array.isArray(op.security) && op.security.length > 0).map(([m]) => `${m} ${u}`));
-    const PUBLIC_OPS = new Set(['get /health', 'post /api/admin/register', 'post /api/admin/login', 'post /api/admin/logout', 'post /api/schools']);
+    const PUBLIC_OPS = new Set(['get /health', 'get /health/ready', 'post /api/admin/register', 'post /api/admin/login', 'post /api/admin/logout', 'post /api/schools', 'post /api/platform/auth/login']);
     const allOps = Object.entries(paths).flatMap(([u, o]) => Object.keys(o).map((m) => `${m} ${u}`));
     const unsecured = allOps.filter((op) => !PUBLIC_OPS.has(op) && !secured.includes(op));
     check('EVERY operation except the public ones declares the cookieAuth requirement (so Swagger UI shows the lock)', secured.length > 100 && unsecured.length === 0, unsecured.slice(0, 5).join(', '));

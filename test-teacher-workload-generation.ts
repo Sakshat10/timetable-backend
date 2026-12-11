@@ -2,7 +2,7 @@
 // the configured maximum reaches the solver, no teacher is ever scheduled beyond it (across grades: one shared capacity), a shortfall refuses generation and raising a maximum
 // resolves it, generation never changes a limit or an explicit assignment, and changing a limit never touches a published timetable.
 // Run: E2E_NODE_ENV=production bash e2e/dashboard/e2e.sh exec npx tsx test-teacher-workload-generation.ts   (disposable database only; stop the e2e backend first)
-import 'dotenv/config';
+import './test-fixtures/require-disposable-db.js'; // MUST stay the first import: it proves the disposable database (and switches dotenv off) before anything else can run
 import './test-fixtures/test-security-env.js';
 import { createHash } from 'node:crypto';
 import { buildApp } from './src/app.js';

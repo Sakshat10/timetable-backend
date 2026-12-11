@@ -1,7 +1,7 @@
 // Cross-school isolation: an admin of school B uses the real HTTP routes with the ids of school A's records (read, change, delete, create-under, list, generate).
 // Every attempt must be refused (never 2xx) and school A's data must be byte-for-byte unchanged.
 // Run: E2E_NODE_ENV=production bash e2e/dashboard/e2e.sh exec npx tsx test-tenant-isolation.ts   (disposable database only)
-import 'dotenv/config';
+import './test-fixtures/require-disposable-db.js'; // MUST stay the first import: it proves the disposable database (and switches dotenv off) before anything else can run
 import './test-fixtures/test-security-env.js';
 import { buildApp } from './src/app.js';
 import { adminService } from './src/modules/admin/admin.service.js';

@@ -1,6 +1,6 @@
 // CORS and production configuration: exactly one credentialed origin, no wildcard, malformed values stop the server at startup, other origins get no CORS headers.
 // Run: E2E_NODE_ENV=production bash e2e/dashboard/e2e.sh exec npx tsx test-cors-config.ts   (no queries are made)
-import 'dotenv/config';
+import './test-fixtures/require-no-database.js'; // MUST stay the first import: this test never reaches a database (DATABASE_URL becomes a closed loopback address; no .env is loaded)
 import './test-fixtures/test-security-env.js';
 import { buildApp } from './src/app.js';
 import { resolveCorsOrigin } from './src/config/security.js';

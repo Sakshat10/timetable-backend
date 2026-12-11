@@ -1,7 +1,7 @@
 // Input bounds found by the audit (login field lengths, grade displayOrder beyond a 32-bit column) and the academic-year status race
 // (the transition is decided on the locked row, so a stale request can never reopen a completed year).
 // Run: E2E_NODE_ENV=production bash e2e/dashboard/e2e.sh exec npx tsx test-input-bounds-and-year-race.ts   (disposable database only)
-import 'dotenv/config';
+import './test-fixtures/require-disposable-db.js'; // MUST stay the first import: it proves the disposable database (and switches dotenv off) before anything else can run
 import './test-fixtures/test-security-env.js';
 import { buildApp } from './src/app.js';
 import { adminService } from './src/modules/admin/admin.service.js';

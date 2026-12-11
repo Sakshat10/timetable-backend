@@ -6,6 +6,7 @@
 //   2  two active runs for one school (in DIFFERENT academic years), the third is SCHOOL_QUEUE_LIMIT, another school still gets a slot
 //   3  FIFO claiming does not bypass or undermine the school limit (claim, lease loss and recovery keep the school's count; finishing frees it)
 //   4  the global limit of 10 still applies (QUEUE_FULL for a school that is under its own limit)
+import './test-fixtures/require-disposable-db.js'; // MUST stay the first import: it proves the disposable database (and switches dotenv off) before anything else can run
 import { randomUUID } from 'node:crypto';
 import { DEFAULT_RUNNER_SETTINGS, resolveRunnerConfig } from './src/modules/timetable-generation/timetable-generation.runner-config.js';
 import { RunRepository } from './src/modules/timetable-generation/timetable-generation.run-repository.js';

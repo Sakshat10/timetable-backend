@@ -3,7 +3,8 @@
 # Test Swagger/OpenAPI Documentation
 # This script verifies that the Swagger UI and OpenAPI spec are properly configured
 
-API_URL="http://localhost:4000"
+API_URL="${BASE_URL:-http://localhost:4010}"  # the disposable e2e backend only (never 4000, the developer's own server)
+. "$(dirname "$0")/test-fixtures/require-e2e-server.sh" "$API_URL"  # GUARD: refuses (exit 2) unless this is the disposable e2e backend; must stay before the first request
 GREEN='\033[0;32m'
 RED='\033[0;31m'
 YELLOW='\033[1;33m'

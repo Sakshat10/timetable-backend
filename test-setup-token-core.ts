@@ -2,7 +2,7 @@
 // operator command's argument handling (usage errors exit before the command ever opens a database connection).
 //
 // Run with   NODE_ENV=production npx tsx test-setup-token-core.ts
-import 'dotenv/config';
+import './test-fixtures/require-no-database.js'; // MUST stay the first import: this test never reaches a database (DATABASE_URL becomes a closed loopback address; no .env is loaded)
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import path from 'node:path';

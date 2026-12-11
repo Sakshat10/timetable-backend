@@ -1,6 +1,6 @@
 // Session lastUsedAt is written at most once per minute (no database write per authenticated request), and a logout racing the lookup is still honoured
 // once the interval has passed. Run: bash e2e/dashboard/e2e.sh exec npx tsx test-session-last-used.ts   (disposable database only)
-import 'dotenv/config';
+import './test-fixtures/require-disposable-db.js'; // MUST stay the first import: it proves the disposable database (and switches dotenv off) before anything else can run
 import './test-fixtures/test-security-env.js';
 import { adminService, LAST_USED_WRITE_INTERVAL_MS } from './src/modules/admin/admin.service.js';
 import { hashPassword } from './src/utils/password.js';

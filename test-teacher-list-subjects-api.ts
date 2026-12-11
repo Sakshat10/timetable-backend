@@ -1,7 +1,7 @@
 // GET /api/teachers returns each teacher's linked subjects ({ id, name, code, type }), [] for none, school-isolated, with the existing isActive filter and ordering intact, in one query.
 // buildApp() + app.inject(), real database (disposable local one only), test schools only.
 //   source <guard>/local_test_env.sh && npx tsx test-teacher-list-subjects-api.ts
-import 'dotenv/config';
+import './test-fixtures/require-disposable-db.js'; // MUST stay the first import: it proves the disposable database (and switches dotenv off) before anything else can run
 import './test-fixtures/test-security-env.js';
 import prismaApp from './src/config/database.js';
 import { buildApp } from './src/app.js';

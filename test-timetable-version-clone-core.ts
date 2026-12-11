@@ -1,6 +1,6 @@
 // Module 11 - Phase 7F-2: pure tests (no database) of the clone decisions and the request schema.
 // Run with   NODE_ENV=production npx tsx test-timetable-version-clone-core.ts
-import 'dotenv/config';
+import './test-fixtures/require-no-database.js'; // MUST stay the first import: this test never reaches a database (DATABASE_URL becomes a closed loopback address; no .env is loaded)
 import { checkCloneAllowed, DEFAULT_LOCK_MODE, LOCK_MODES, lockedAfterClone } from './src/modules/timetable-version/timetable-version.clone-core.js';
 import { cloneBodySchema } from './src/modules/timetable-version/timetable-version.schema.js';
 

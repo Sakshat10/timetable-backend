@@ -2,8 +2,10 @@
 // chosen points; the production Python solver is really running when it matters; faults go through the real
 // SubprocessSolverClient; shutdown is a real SIGTERM. REAL PostgreSQL throughout.
 //
-// Run with   NODE_ENV=production npx tsx test-timetable-generation-runner-crash.ts
-import 'dotenv/config'; // first: the database pool is created when a module imports src/config/database.ts
+// WRITES TO A DATABASE (generation-run rows, worker processes claim runs): it refuses to run unless DATABASE_URL is the approved disposable local database
+// (see test-fixtures/disposable-db-guard.ts). Run it only through:
+//   E2E_NODE_ENV=production bash e2e/dashboard/e2e.sh exec npx tsx test-timetable-generation-runner-crash.ts
+import './test-fixtures/require-disposable-db.js'; // MUST stay the first import: it runs before dotenv and before any database pool is created
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -142,7 +144,7 @@ async function main(): Promise<void> {
       check('the second attempt died too: FAILED WORKER_LOST (no third attempt)', lost.status === 'FAILED' && lost.failureCode === 'WORKER_LOST' && lost.attempts === 2 && sweeper.runner.stats.recoveredFailed === 1);
       check('...both lost attempts are recorded, the healthy runner never solved it, no version', ((lost.failureDiagnostics as { lostAttempts: unknown[] }).lostAttempts ?? []).length === 2 && sweeper.solver.calls.length === 0 && (await versionsOf(y.yearId)).length === 0);
       check('...and a new generation is allowed afterwards (the failed run no longer holds the year)', (await mustEnqueue(world, y)).status === 'QUEUED');
-      await prisma.$executeRaw`UPDATE "timetable_generation_runs" SET "status" = 'FAILED'::"TimetableRunStatus", "failureCode" = 'NOT_READY', "finishedAt" = now() WHERE "status" IN ('QUEUED','RUNNING')`;
+      await prisma.$executeRaw`UPDATE "timetable_generation_runs" SET "status" = 'FAILED'::"TimetableRunStatus", "failureCode" = 'NOT_READY', "finishedAt" = now() WHERE "schoolId" = ${world.schoolId} AND "status" IN ('QUEUED','RUNNING')`; // only THIS test's own school
     }
 
     // ===================================================================================================================
@@ -234,7 +236,7 @@ async function main(): Promise<void> {
     section('6. Cleanup and proof that nothing existing changed, nothing is left running');
     for (const w of workers) if (alive(w.pid)) w.kill('SIGKILL');
     await new Promise((r) => setTimeout(r, 1_500));
-    await prisma.$executeRaw`UPDATE "timetable_generation_runs" SET "status" = 'FAILED'::"TimetableRunStatus", "failureCode" = 'NOT_READY', "finishedAt" = now() WHERE "status" IN ('QUEUED','RUNNING')`;
+    await prisma.$executeRaw`UPDATE "timetable_generation_runs" SET "status" = 'FAILED'::"TimetableRunStatus", "failureCode" = 'NOT_READY', "finishedAt" = now() WHERE "schoolId" = ${world.schoolId} AND "status" IN ('QUEUED','RUNNING')`; // only THIS test's own school
     const deleted = await destroyWorld(world);
     check('exactly the one test school was deleted (cascade)', deleted === 1);
     const newAfter = await newTableCounts();

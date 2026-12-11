@@ -11,6 +11,7 @@
 //   H  TWO independent API processes (own Prisma client and pool each) enforce the same limits, under concurrency
 //   I  store outage: login and registration FAIL CLOSED (503), a correct password does not bypass it, nothing is logged with identifiers
 //   J  compatibility: the success response, the session cookie attributes and the 401 body are unchanged
+import './test-fixtures/require-disposable-db.js'; // MUST stay the first import: it proves the disposable database (and switches dotenv off) before anything else can run
 import { spawn, type ChildProcess } from 'node:child_process';
 import { buildApp } from './src/app.js';
 import prisma from './src/config/database.js';
@@ -42,7 +43,7 @@ const track = (schoolId: string, email: string): void => { accountsUsed.push({ s
 interface Reply { status: number; body: any; text: string; headers: Record<string, unknown>; cookies: Array<{ name: string; value: string }>; ms: number }
 
 // ---- one API "instance" in this process, and one in a CHILD PROCESS (own Prisma client, own connection pool) --------------------------------------------------
-const ENV = { NODE_ENV: 'production', COOKIE_SECRET: STRONG, TRUST_PROXY: 'loopback', LOG_LEVEL: 'silent' };
+const ENV = { NODE_ENV: 'production', COOKIE_SECRET: STRONG, TRUST_PROXY: 'loopback', LOG_LEVEL: 'silent', PUBLIC_SCHOOL_REGISTRATION: 'enabled' }; // the deprecated public route is closed by default in production; this test exercises its rate limit
 
 interface Remote { port: number; child: ChildProcess; output: () => string; stop: () => Promise<void> }
 async function startRemote(failStore: boolean): Promise<Remote> {
@@ -59,7 +60,7 @@ async function startRemote(failStore: boolean): Promise<Remote> {
     console.log('PORT ' + app.server.address().port);
   `;
   const child = spawn(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', script], {
-    env: { ...process.env, NODE_ENV: 'production', COOKIE_SECRET: STRONG, TRUST_PROXY: 'loopback', LOG_LEVEL: failStore ? 'info' : 'silent', FAIL_STORE: failStore ? '1' : '0' },
+    env: { ...process.env, NODE_ENV: 'production', PUBLIC_SCHOOL_REGISTRATION: 'enabled', COOKIE_SECRET: STRONG, TRUST_PROXY: 'loopback', LOG_LEVEL: failStore ? 'info' : 'silent', FAIL_STORE: failStore ? '1' : '0' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let out = '';

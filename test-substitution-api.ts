@@ -1,9 +1,10 @@
 // Substitution workflow: absences, unavailability, lessons needing cover (published timetable), candidates, assignment lifecycle, concurrency,
 // republishing, history, school isolation and the database constraints. buildApp() + app.inject(), real database (disposable local one only).
 //   source <guard>/local_test_env.sh && npx tsx test-substitution-api.ts
-import 'dotenv/config';
+import './test-fixtures/require-disposable-db.js'; // MUST stay the first import: it proves the disposable database (and switches dotenv off) before anything else can run
 import './test-fixtures/test-security-env.js';
 import { randomUUID } from 'node:crypto';
+import { CHECK_VIOLATION, FOREIGN_KEY_VIOLATION, UNIQUE_VIOLATION, describeOutcome, outcomeOf, rejectedBy, type Expected } from './test-fixtures/db-rejection.js';
 import { buildApp } from './src/app.js';
 import { adminService } from './src/modules/admin/admin.service.js';
 import { hashPassword } from './src/utils/password.js';
@@ -383,18 +384,53 @@ async function main(): Promise<void> {
 
     // ===========================================================================================================
     section('11. Database constraints (the rules hold even for direct writes)');
-    const raw = async (fn: () => Promise<unknown>) => { try { await fn(); return 'ok'; } catch (e) { return String((e as Error).message).slice(0, 400); } };
+    // The database must reject each of these, and for the RIGHT reason: the helper reads the SQLSTATE and the exact constraint or index name from Prisma's structured error
+    // metadata (test-fixtures/db-rejection.ts, tested by test-db-rejection.ts). A write that succeeds, an unrelated database error (a foreign key, say) or the right kind of
+    // violation on another constraint all fail the check; matching words in the error text (which starts with a code frame of this very file) is no longer used.
+    const rejects = async (work: () => Promise<unknown>, expected: Expected): Promise<{ ok: boolean; detail: string }> => {
+      const outcome = await outcomeOf(work);
+      return { ok: rejectedBy(outcome, expected), detail: `expected ${expected.sqlstate} on ${expected.constraint}; got ${describeOutcome(outcome)}` };
+    };
+    const checkRejections = async (name: string, cases: Array<[() => Promise<unknown>, Expected]>): Promise<void> => {
+      const results: Array<{ ok: boolean; detail: string }> = [];
+      for (const [work, expected] of cases) results.push(await rejects(work, expected));
+      check(name, results.every((r) => r.ok), results.filter((r) => !r.ok).map((r) => r.detail).join(' | '));
+    };
     const ts = new Date(`${d1}T00:00:00.000Z`);
     const mk = (over: object) => ({ schoolId: school, absenceId: absenceK, timetableVersionId: draft.id, date: ts, dayOfWeek: 'MONDAY' as const, periodNumber: 9, sectionId: sec3, subjectId: MATH, absentTeacherId: K, status: 'OPEN' as const, ...over });
-    check('end date before start date is rejected by the database', /check|constraint/i.test(await raw(() => prisma.teacherAbsence.create({ data: { schoolId: school, teacherId: K, startDate: new Date('2030-03-05'), endDate: new Date('2030-03-04'), scope: 'FULL_DAY' } }))));
-    check('an absence longer than 366 days is rejected by the database', /check|constraint/i.test(await raw(() => prisma.teacherAbsence.create({ data: { schoolId: school, teacherId: K, startDate: new Date('2030-01-01'), endDate: new Date('2031-06-01'), scope: 'FULL_DAY' } }))));
-    check('FULL_DAY with periods / PERIODS without periods are rejected by the database', /check|constraint/i.test(await raw(() => prisma.teacherAbsence.create({ data: { schoolId: school, teacherId: K, startDate: ts, endDate: ts, scope: 'FULL_DAY', fromPeriod: 1, toPeriod: 2 } }))) && /check|constraint/i.test(await raw(() => prisma.teacherAbsence.create({ data: { schoolId: school, teacherId: K, startDate: ts, endDate: ts, scope: 'PERIODS' } }))));
-    check('an OPEN request with a replacement, an ASSIGNED one without, and the absent teacher as replacement are all rejected', /check|constraint/i.test(await raw(() => prisma.coverRequest.create({ data: mk({ replacementTeacherId: B }) }))) && /check|constraint/i.test(await raw(() => prisma.coverRequest.create({ data: mk({ status: 'ASSIGNED' }) }))) && /check|constraint/i.test(await raw(() => prisma.coverRequest.create({ data: mk({ status: 'ASSIGNED', replacementTeacherId: K }) }))));
+    const CHECK = (constraint: string): Expected => ({ sqlstate: CHECK_VIOLATION, constraint });
+    const UNIQUE = (constraint: string): Expected => ({ sqlstate: UNIQUE_VIOLATION, constraint });
+    const absence = (data: object) => () => prisma.teacherAbsence.create({ data: { schoolId: school, teacherId: K, scope: 'FULL_DAY', ...data } as never });
+    await checkRejections('end date before start date is rejected by the database (teacher_absences_dates_check)', [[absence({ startDate: new Date('2030-03-05'), endDate: new Date('2030-03-04') }), CHECK('teacher_absences_dates_check')]]);
+    await checkRejections('an absence longer than 366 days is rejected by the database (teacher_absences_dates_check)', [[absence({ startDate: new Date('2030-01-01'), endDate: new Date('2031-06-01') }), CHECK('teacher_absences_dates_check')]]);
+    await checkRejections('FULL_DAY with periods / PERIODS without periods are rejected by the database (teacher_absences_scope_check)', [
+      [absence({ startDate: ts, endDate: ts, scope: 'FULL_DAY', fromPeriod: 1, toPeriod: 2 }), CHECK('teacher_absences_scope_check')],
+      [absence({ startDate: ts, endDate: ts, scope: 'PERIODS' }), CHECK('teacher_absences_scope_check')],
+    ]);
+    const create = (over: object) => () => prisma.coverRequest.create({ data: mk(over) as never });
+    await checkRejections('an OPEN request with a replacement, an ASSIGNED one without, and the absent teacher as replacement are all rejected (cover_requests_replacement_check / _assignment_source_check)', [
+      [create({ replacementTeacherId: B }), CHECK('cover_requests_replacement_check')],
+      [create({ status: 'ASSIGNED', assignmentSource: 'MANUAL' }), CHECK('cover_requests_replacement_check')],
+      [create({ status: 'ASSIGNED', assignmentSource: 'MANUAL', replacementTeacherId: K }), CHECK('cover_requests_replacement_check')],
+      [create({ status: 'ASSIGNED' }), CHECK('cover_requests_assignment_source_check')], // an assignment without a recorded source
+    ]);
     const live = await prisma.coverRequest.findFirstOrThrow({ where: { schoolId: school, status: 'ASSIGNED' } });
-    check('a second LIVE request for the same lesson and date is rejected by the unique index', /unique/i.test(await raw(() => prisma.coverRequest.create({ data: mk({ absenceId: live.absenceId, sectionId: live.sectionId, date: live.date, periodNumber: live.periodNumber, timetableVersionId: live.timetableVersionId, absentTeacherId: live.absentTeacherId }) }))));
-    const booked = await prisma.coverRequest.findFirstOrThrow({ where: { schoolId: school, status: 'ASSIGNED', NOT: { id: live.id } } }).catch(() => null);
-    check('a replacement cannot hold two ASSIGNED requests for one date and period (unique index)', /unique/i.test(await raw(() => prisma.coverRequest.create({ data: mk({ status: 'ASSIGNED', replacementTeacherId: live.replacementTeacherId, date: live.date, periodNumber: live.periodNumber, sectionId: sec3 }) }))) || booked === null);
-    check('unavailability: a period outside 1..12 and a duplicate whole-day record are rejected', /check|constraint/i.test(await raw(() => prisma.teacherUnavailability.create({ data: { schoolId: school, teacherId: J, date: ts, periodNumber: 0 } }))) && /unique/i.test(await raw(async () => { await prisma.teacherUnavailability.create({ data: { schoolId: school, teacherId: J, date: ts } }); await prisma.teacherUnavailability.create({ data: { schoolId: school, teacherId: J, date: ts } }); })));
+    await checkRejections('a second LIVE request for the same lesson and date is rejected by the unique index', [
+      // the same absence, version, section, date and period: the first unique index that is violated is the per-absence one
+      [create({ absenceId: live.absenceId, sectionId: live.sectionId, date: live.date, periodNumber: live.periodNumber, timetableVersionId: live.timetableVersionId, absentTeacherId: live.absentTeacherId }), UNIQUE('cover_requests_absenceId_timetableVersionId_sectionId_date__key')],
+      // another absence and version, the same lesson and date: only the "one live request per lesson and date" index applies
+      [create({ sectionId: live.sectionId, date: live.date, periodNumber: live.periodNumber }), UNIQUE('cover_requests_live_lesson_key')],
+    ]);
+    await checkRejections('a replacement cannot hold two ASSIGNED requests for one date and period (cover_requests_replacement_slot_key)', [
+      [create({ status: 'ASSIGNED', assignmentSource: 'MANUAL', replacementTeacherId: live.replacementTeacherId, date: live.date, periodNumber: live.periodNumber, sectionId: sec3 }), UNIQUE('cover_requests_replacement_slot_key')],
+    ]);
+    await checkRejections('unavailability: a period outside 1..12 and a duplicate whole-day record are rejected (teacher_unavailabilities_period_check / _active_key)', [
+      [() => prisma.teacherUnavailability.create({ data: { schoolId: school, teacherId: J, date: ts, periodNumber: 0 } }), CHECK('teacher_unavailabilities_period_check')],
+      [async () => { await prisma.teacherUnavailability.create({ data: { schoolId: school, teacherId: J, date: ts } }); await prisma.teacherUnavailability.create({ data: { schoolId: school, teacherId: J, date: ts } }); }, UNIQUE('teacher_unavailabilities_active_key')],
+    ]);
+    // negative control, with the real database: an UNRELATED database error (a foreign key to a school that does not exist) must not satisfy a check expectation
+    const unrelated = await outcomeOf(() => prisma.teacherAbsence.create({ data: { schoolId: randomUUID(), teacherId: K, scope: 'FULL_DAY', startDate: ts, endDate: ts } }));
+    check('negative control (real database): a foreign-key error is reported as such and is NOT accepted as a check violation', !unrelated.ok && unrelated.sqlstate === FOREIGN_KEY_VIOLATION && !rejectedBy(unrelated, CHECK('teacher_absences_dates_check')), describeOutcome(unrelated));
 
     // ===========================================================================================================
     section('12. REAL publish through the API: a second version replaces the first while substitutions exist');

@@ -1,6 +1,6 @@
 import { type FastifyRequest, type FastifyReply } from 'fastify';
 import { adminService } from './admin.service.js';
-import { registerAdminSchema, loginAdminSchema, createAdminSchema, type RegisterAdminInput, type LoginAdminInput, type CreateAdminInput } from './admin.schema.js';
+import { registerAdminSchema, loginAdminSchema, createAdminSchema, changePasswordSchema, type RegisterAdminInput, type LoginAdminInput, type CreateAdminInput } from './admin.schema.js';
 import { AppError, handleError } from '../../utils/errors.js';
 import { loginThrottle } from '../../middleware/auth-rate-limits.js';
 import { sendTooManyRequests } from '../../middleware/rate-limit.distributed.js';
@@ -104,6 +104,30 @@ export class AdminController {
           return;
         }
       } else await loginThrottle.recordNoVerdict(request);
+      handleError(error, reply);
+    }
+  }
+
+  /**
+   * Change the caller's own password (authenticated; also the ONLY thing a session with a temporary password may do besides reading /me).
+   * Every other session of this admin is signed out; this one stays.
+   */
+  async changePassword(request: FastifyRequest, reply: FastifyReply): Promise<void> {
+    try {
+      if (!request.admin) throw new AppError(401, 'Authentication required');
+      const body = changePasswordSchema.parse(request.body ?? {});
+      const sessionToken = request.cookies[adminService.getSessionCookieName()];
+      if (!sessionToken) throw new AppError(401, 'Authentication required');
+
+      const result = await adminService.changePassword(request.admin.id, sessionToken, body.currentPassword, body.newPassword);
+
+      const response: ApiSuccessResponse<{ mustChangePassword: false; otherSessionsRevoked: number }> = {
+        success: true,
+        message: 'Password changed successfully',
+        data: { mustChangePassword: false, otherSessionsRevoked: result.otherSessionsRevoked },
+      };
+      reply.status(200).send(response);
+    } catch (error) {
       handleError(error, reply);
     }
   }

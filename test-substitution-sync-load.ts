@@ -2,7 +2,7 @@
 // Before: ~3 queries PER ACTIVE ABSENCE on every call, and every concurrent call queued behind one advisory lock, each repeating the whole pass.
 // Now: the shared reads happen once, inserts are batched, and concurrent calls of one school are coalesced (at most two passes however many callers).
 // Run: E2E_NODE_ENV=production bash e2e/dashboard/e2e.sh exec npx tsx test-substitution-sync-load.ts   (disposable database only)
-import 'dotenv/config';
+import './test-fixtures/require-disposable-db.js'; // MUST stay the first import: it proves the disposable database (and switches dotenv off) before anything else can run
 import './test-fixtures/test-security-env.js';
 import { randomUUID } from 'node:crypto';
 import type { PrismaClient } from '@prisma/client';

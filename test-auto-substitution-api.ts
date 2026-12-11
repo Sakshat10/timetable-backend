@@ -1,6 +1,6 @@
 // Automatic substitution end to end: buildApp() + app.inject() against the disposable local *_test database.
 //   source <guard>/local_test_env.sh && npx tsx test-auto-substitution-api.ts
-import 'dotenv/config';
+import './test-fixtures/require-disposable-db.js'; // MUST stay the first import: it proves the disposable database (and switches dotenv off) before anything else can run
 import './test-fixtures/test-security-env.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { buildApp } from './src/app.js';

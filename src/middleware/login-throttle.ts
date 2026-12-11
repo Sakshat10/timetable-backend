@@ -48,6 +48,11 @@ export function accountIdentity(schoolId: string, email: string): string {
 export interface LoginThrottleOptions {
   store?: () => RateLimitStore;
   sleep?: (ms: number) => Promise<void>;
+  /** Counter namespaces (default: the school login's). A different pair gives a completely separate set of counters (the platform-owner login no longer uses this factory: it has the stricter owner-login-throttle.ts). */
+  ipLimiter?: string;
+  accountLimiter?: string;
+  /** Failed logins per client address per window before a wrong password is answered 429 (default 20). */
+  ipMaxFailures?: number;
 }
 
 const realSleep = (ms: number): Promise<void> => new Promise((resolve) => { setTimeout(resolve, ms); });
@@ -55,6 +60,9 @@ const realSleep = (ms: number): Promise<void> => new Promise((resolve) => { setT
 export function createLoginThrottle(options: LoginThrottleOptions = {}) {
   const store = options.store ?? getDefaultRateLimitStore;
   const sleep = options.sleep ?? realSleep;
+  const ipLimiter = options.ipLimiter ?? LOGIN_IP_LIMITER;
+  const accountLimiter = options.accountLimiter ?? LOGIN_ACCOUNT_LIMITER;
+  const ipMaxFailures = options.ipMaxFailures ?? LOGIN_IP_MAX_FAILURES;
   /** The address counter this request reserved a unit on (set by the gate, consumed by exactly one outcome). */
   const reserved = new WeakMap<FastifyRequest, string>();
   /** Requests whose address was already past the limit when they arrived: a wrong password answers 429 (value = Retry-After seconds). */
@@ -65,23 +73,23 @@ export function createLoginThrottle(options: LoginThrottleOptions = {}) {
       await work();
     } catch (error) {
       // no identifier, no key
-      request.log.error({ event, limiter: LOGIN_IP_LIMITER, err: error instanceof Error ? error.message : 'unknown error' }, 'login throttle bookkeeping failed');
+      request.log.error({ event, limiter: ipLimiter, err: error instanceof Error ? error.message : 'unknown error' }, 'login throttle bookkeeping failed');
     }
   };
 
   return {
     /** preHandler of POST /admin/login: reserve one unit of the client's failure allowance. Past the limit the request still continues (see above). */
     async gate(request: FastifyRequest, reply: FastifyReply): Promise<FastifyReply | void> {
-      const key = counterKey(LOGIN_IP_LIMITER, ipIdentity(request));
+      const key = counterKey(ipLimiter, ipIdentity(request));
       let state;
       try {
         state = await store().hit(key, LOGIN_IP_WINDOW_MS);
       } catch (error) {
-        handleStoreFailure(request, reply, LOGIN_IP_LIMITER, 'closed', error);
+        handleStoreFailure(request, reply, ipLimiter, 'closed', error);
         return reply;
       }
       reserved.set(request, key);
-      if (state.count > LOGIN_IP_MAX_FAILURES) overLimit.set(request, state.retryAfterSeconds);
+      if (state.count > ipMaxFailures) overLimit.set(request, state.retryAfterSeconds);
     },
 
     /** After a failure: the Retry-After to answer with (429) when the client was already past its limit, else undefined (answer the normal 401). */
@@ -94,7 +102,7 @@ export function createLoginThrottle(options: LoginThrottleOptions = {}) {
       const ipKey = reserved.get(request);
       reserved.delete(request);
       if (ipKey) await bookkeeping(request, 'login_throttle_release_failed', () => store().release(ipKey));
-      await bookkeeping(request, 'login_throttle_clear_failed', () => store().clear(counterKey(LOGIN_ACCOUNT_LIMITER, accountIdentity(schoolId, email))));
+      await bookkeeping(request, 'login_throttle_clear_failed', () => store().clear(counterKey(accountLimiter, accountIdentity(schoolId, email))));
     },
 
     /** The request ended without a verdict on the password (invalid body, server error): it is not an authentication failure, so give the unit back. */
@@ -109,10 +117,10 @@ export function createLoginThrottle(options: LoginThrottleOptions = {}) {
       reserved.delete(request); // the reservation stays consumed
       let delay = LOGIN_DELAY_MAX_MS; // if the account counter cannot be read, assume the worst: the delay is the only cost of this
       try {
-        const state = await store().hit(counterKey(LOGIN_ACCOUNT_LIMITER, accountIdentity(schoolId, email)), LOGIN_ACCOUNT_WINDOW_MS);
+        const state = await store().hit(counterKey(accountLimiter, accountIdentity(schoolId, email)), LOGIN_ACCOUNT_WINDOW_MS);
         delay = loginDelayMs(state.count);
       } catch (error) {
-        request.log.error({ event: 'login_throttle_account_unavailable', limiter: LOGIN_ACCOUNT_LIMITER, err: error instanceof Error ? error.message : 'unknown error' }, 'login throttle account counter unavailable');
+        request.log.error({ event: 'login_throttle_account_unavailable', limiter: accountLimiter, err: error instanceof Error ? error.message : 'unknown error' }, 'login throttle account counter unavailable');
       }
       if (delay > 0) await sleep(delay);
       return delay;

@@ -47,6 +47,9 @@ python3 -m venv .venv
 | `LOG_LEVEL` | `info` | Fastify/pino log level |
 | `COOKIE_SECRET` | dev default with a warning | at least 32 random characters; the server refuses to start without it outside development/test |
 | `FRONTEND_URL` | `http://localhost:3000` | allowed CORS origin |
+| `PUBLIC_SCHOOL_REGISTRATION` | `enabled` in development/test, `disabled` (fail closed) everywhere else | an explicit `enabled` is the only way to serve the deprecated public `POST /api/schools` in production; `disabled` turns the deprecated public `POST /api/schools` into `410 Gone` (see `src/modules/school/README.md` for the safe removal sequence) |
+| `SUBSCRIPTION_GRACE_DAYS` | `0` | days an ACTIVE/TRIAL subscription keeps working after its end date (0-90) |
+| `PLATFORM_ADMIN_URL` | `http://localhost:3001` in development/test; none in production | origin of the platform-owner console (CORS and the `Origin` check for `/api/platform/*`) |
 | `TRUST_PROXY` | `false` | proxy hops or addresses to trust for the client address (set it behind a reverse proxy) |
 | `SETUP_TOKEN_TTL_HOURS` | `24` | lifetime of a school's first-admin setup token, 1-168 |
 
@@ -85,6 +88,27 @@ Rules of thumb:
   of its database fails with a column-does-not-exist error (`P2022`), which the API reports as a generic `500`.
 - Never point the test scripts at a development or production database (see "Testing").
 
+### Checking which migrations production has applied (before every deployment)
+
+Never assume. Compare the migrations in git with the `_prisma_migrations` table of the target database. Both checks are read-only.
+
+1. In the repository: `ls prisma/migrations` (the committed list, in name order).
+2. Against the target database, using the **direct** (non-pooled) connection string, run either:
+   - `DATABASE_URL='<direct url>' npx prisma migrate status` (lists applied and **pending** migrations, and reports a migration that failed or is missing locally), or
+   - `SELECT migration_name, finished_at, rolled_back_at FROM _prisma_migrations ORDER BY migration_name;` in the Neon SQL editor (a row with `finished_at IS NULL` is a migration that started and did not finish: stop and investigate).
+3. Every committed migration newer than the last finished row is pending. Apply them with `npx prisma migrate deploy` **before** the new code starts, after taking a Neon branch/backup.
+
+The four recent migrations, in the order they apply (the names sort in that order; the first three are independent of each other, the fourth needs the third, and each file's header documents its rollback):
+
+| Migration | Adds | Needed by code that |
+|---|---|---|
+| `20261202090000_add_teacher_max_weekly_periods` | `teachers.maxWeeklyPeriods` (nullable, CHECK 1..32) | reads or writes teacher workload capacity |
+| `20261206090000_add_platform_owner_auth` | `platform_owners`, `platform_owner_sessions` | platform-owner login (`/api/platform/auth/*`) |
+| `20261207090000_add_school_subscription_and_forced_password_change` | `schools.status`, `admins.isActive/mustChangePassword/passwordChangedAt`, `school_subscriptions`, `platform_audit_events`, four enums | **every school request** (login and session checks select these columns) |
+| `20261208090000_add_platform_operations_audit_actions` | seven `PlatformAuditAction` enum values, two indexes on `platform_audit_events` (requires the subscription migration above) | the Phase 3 owner operations (they write the new values) |
+
+The Phase 2 code cannot run without the third migration, the Phase 3 operations cannot write audit events without the fourth, and the teacher-capacity code cannot run without the first. Each migration file's header documents its rollback SQL.
+
 ## Running, type-checking and building
 
 ```bash
@@ -106,6 +130,8 @@ npm run setup-token -- --school-id <uuid> --confirm-code <school code> [--ttl-ho
 There is no `npm test`. Tests are standalone scripts in the repository root (`test-*.ts`, `test-*.sh`) plus the solver's own
 suite. Each file's first lines say what it covers and how to run it.
 
+**Database safety.** A test that can reach a database starts with a guard (`test-fixtures/require-disposable-db.js`) and runs only against the disposable local database through `bash e2e/dashboard/e2e.sh exec npx tsx <test>.ts`; a test that loads the app but needs no database starts with `require-no-database.js` (its `DATABASE_URL` becomes a closed loopback address); no test loads `.env`. New database tests must import the guard first: `npx tsx test-disposable-db-coverage.ts` fails until they do. See [docs/test-database-safety.md](docs/test-database-safety.md).
+
 ### Pure tests (no database, no server)
 
 ```bash
@@ -119,6 +145,13 @@ Other `test-*-core.ts` files are pure in the same way. `npx tsx test-stream-elig
 
 Stream eligibility has two more tests (run with `e2e.sh exec`, disposable database): `test-stream-eligibility-api.ts` (endpoints, validation, school isolation, the rules on manual assignments) and `test-stream-eligibility-generation.ts` (the real solver; stop the e2e backend first).
 Teacher workload capacity: `npx tsx test-teacher-workload-core.ts` (pure: the capacity rule, the allocator, the Biology 56-vs-32 shared-capacity example, the normalizer), then with `e2e.sh exec` `test-teacher-workload-api.ts` and `test-teacher-workload-generation.ts` (the real solver; stop the e2e backend first).
+Owner operations: `E2E_NODE_ENV=production bash e2e/dashboard/e2e.sh exec npx tsx test-platform-owner-operations.ts` (disposable database; creates and deletes its own owner and schools; covers the fail-closed access rule, owner-only access to every endpoint, suspend/reactivate against open sessions, subscription validation and the separation from the school account, administrator deactivation and password reset, analytics against independently computed counts, audit filters and paging, and health without leaks).
+
+Public school registration default: `bash e2e/dashboard/e2e.sh exec npx tsx test-public-school-registration.ts` (unset/disabled/enabled in production and development, 410 with no database access and no rate-limit use, no other school-creating route). `e2e.sh exec` sets `PUBLIC_SCHOOL_REGISTRATION=enabled` (override with `E2E_PUBLIC_SCHOOL_REGISTRATION`) because several suites exercise the deprecated route under a production-like `NODE_ENV`.
+
+Owner-controlled school creation: `E2E_NODE_ENV=production bash e2e/dashboard/e2e.sh exec npx tsx test-platform-school-creation.ts` (disposable database; creates and deletes its own owner and schools; covers who may create, backend-generated ids, duplicates and a race, transaction rollback including a failing audit write, the temporary password never stored or returned again, the forced password change, suspension and subscription enforcement on open sessions, the public-route flag and the access rule).
+
+Platform owner authentication: `E2E_NODE_ENV=production bash e2e/dashboard/e2e.sh exec npx tsx test-platform-owner-auth.ts` (disposable database; creates and deletes its own owners and school; covers the schema constraints, the operator CLI including a real pseudo-terminal no-echo check, login and cookie properties, session lifecycle, school/owner separation in both directions, Origin and CORS, the separate rate limit and the OpenAPI entries). To create an owner locally: `npm run owner:create` (prompts; check `DATABASE_URL` first). Owner management (list, deactivate, reactivate, revoke sessions, recover a password) is `npm run owner:manage -- …` (CLI only; `recover` needs an interactive terminal). Phase 5D tests, all through the harness: `test-owner-credentials.ts`, `test-owner-audit-events.ts`, `test-owner-rate-limits.ts`, `test-health-readiness.ts`, `test-audit-immutability.ts` with `E2E_NODE_ENV=production bash e2e/dashboard/e2e.sh exec npx tsx <file>`; database-free: `npx tsx test-deployment-config.ts`, `npx tsx test-owner-security-migrations.ts`. `platform_audit_events` is append-only: tests leave their audit rows in the disposable database. To assert that the database rejected a write for the right reason, use `test-fixtures/db-rejection.ts` (`outcomeOf`, `rejectedBy`: SQLSTATE plus exact constraint name from Prisma's structured error; never match words in the error text); its own tests: `npx tsx test-db-rejection.ts` (database-free). Runbooks: `docs/owner-security-operations.md`. Deployment readiness (Render, Python solver, migrations, `TRUST_PROXY` evidence, env matrix): `docs/deployment-readiness.md`; inactive Blueprint sketch: `docs/deployment/render.yaml.example`. Phase 5F: staging proxy verification toolkit and runbook (`docs/deployment/staging-proxy/`; its tests: `npx tsx test-proxy-evidence-tools.ts`, database-free, loopback only) and the Linux solver validation kit (`bash docs/deployment/linux-validation/run.sh build|unittests|nodetests|measure`; needs Docker, builds from a clean context so `.env` never reaches the daemon, no database).
 A new table such as `teacher_subject_streams` reaches the disposable database with `e2e/dashboard/e2e.sh migrate`; other databases get it from `prisma migrate deploy`.
 
 ### API and database tests

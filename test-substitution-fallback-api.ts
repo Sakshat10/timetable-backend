@@ -4,7 +4,7 @@
 //   3. if every available teacher would end with four consecutive periods, the best is offered as a last resort (explicit confirmation); nobody free → unassigned, with the reason.
 // Absence, unavailability, lessons, covers (double-booking) and school isolation stay enforced; the published timetable is never modified.
 //   source <guard>/local_test_env.sh && npx tsx test-substitution-fallback-api.ts
-import 'dotenv/config';
+import './test-fixtures/require-disposable-db.js'; // MUST stay the first import: it proves the disposable database (and switches dotenv off) before anything else can run
 import './test-fixtures/test-security-env.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { buildApp } from './src/app.js';

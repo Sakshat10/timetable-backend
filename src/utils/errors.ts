@@ -7,7 +7,9 @@ export class AppError extends Error {
   constructor(
     public statusCode: number,
     public message: string,
-    public errors?: Record<string, string[]>
+    public errors?: Record<string, string[]>,
+    /** A stable machine-readable reason (for example SCHOOL_SUSPENDED), sent as `code` next to the message. Optional: most errors carry only a message. */
+    public code?: string
   ) {
     super(message);
     this.name = 'AppError';
@@ -50,6 +52,7 @@ export function handleError(error: unknown, reply: FastifyReply): void {
       success: false,
       message: error.message,
       ...(error.errors && { errors: error.errors }),
+      ...(error.code && { code: error.code }),
     };
 
     reply.status(error.statusCode).send(response);

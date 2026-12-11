@@ -33,6 +33,7 @@ const ADMIN_ORIGIN = 'https://admin.example.com';
 const RUN = Date.now().toString(36).toUpperCase();
 const OWNER_PASSWORD = 'Owner#Pass-2031-xY';
 const NEW_PASSWORD = 'Brand#New-Pass-77';
+const FIRST_PASSWORD = 'First#Chosen-Pass-31';
 const A = (Math.random() * 200 | 0) + 20;
 const B = (Math.random() * 250 | 0) + 1;
 let ipN = 0;
@@ -78,19 +79,23 @@ async function main(): Promise<void> {
     return { status: r.statusCode, code: (r.json() as Json).code };
   };
 
-  /** A school created by the owner, its administrator signed in and past the forced password change: a NORMAL working session. */
+  /** A school created by the owner, its first administrator registered with the one-time code, signed in and past a password change: a NORMAL working session. */
   const makeSchool = async (n: string, extra: Record<string, unknown> = {}) => {
     const body = {
-      schoolName: `Phase3 School ${n}`, shortCode: `P3-${RUN}-${n}`, schoolType: 'SECONDARY', adminName: `Principal ${n}`,
-      adminEmail: `principal-${n.toLowerCase()}-${RUN.toLowerCase()}@test.local`, subscriptionPlan: 'STANDARD', subscriptionStartDate: dayStr(-1), subscriptionEndDate: dayStr(365), ...extra,
+      schoolName: `Phase3 School ${n}`, shortCode: `P3-${RUN}-${n}`, schoolType: 'SECONDARY',
+      subscriptionPlan: 'STANDARD', subscriptionStartDate: dayStr(-1), subscriptionEndDate: dayStr(365), ...extra,
     };
     const r = await own('POST', '/api/platform/schools', body);
     if (r.status !== 201) throw new Error(`school ${n}: ${r.status} ${JSON.stringify(r.json)}`);
     const d = r.json.data;
     createdSchoolIds.push(d.schoolId);
-    const first = await schoolLogin(d.schoolId, d.adminEmail, d.temporaryPassword);
-    await app.inject({ method: 'POST', url: '/api/admin/change-password', remoteAddress: nextIp(), headers: { cookie: `session_token=${first.token}` }, payload: { currentPassword: d.temporaryPassword, newPassword: NEW_PASSWORD, confirmPassword: NEW_PASSWORD } });
-    return { id: d.schoolId as string, adminId: d.adminId as string, email: d.adminEmail as string, token: first.token, tempPassword: d.temporaryPassword as string };
+    const email = `principal-${n.toLowerCase()}-${RUN.toLowerCase()}@test.local`;
+    const registrationCode = d.registrationInvitation.registrationCode as string;
+    const reg = await app.inject({ method: 'POST', url: '/api/admin/register', remoteAddress: nextIp(), payload: { schoolId: d.schoolId, registrationCode, email, password: FIRST_PASSWORD } });
+    if (reg.statusCode !== 201) throw new Error(`register ${n}: ${reg.statusCode} ${reg.body.slice(0, 200)}`);
+    const first = await schoolLogin(d.schoolId, email, FIRST_PASSWORD);
+    await app.inject({ method: 'POST', url: '/api/admin/change-password', remoteAddress: nextIp(), headers: { cookie: `session_token=${first.token}` }, payload: { currentPassword: FIRST_PASSWORD, newPassword: NEW_PASSWORD, confirmPassword: NEW_PASSWORD } });
+    return { id: d.schoolId as string, adminId: (reg.json() as Json).data.id as string, email, token: first.token, registrationCode };
   };
   const auditCount = (where: object) => prisma.platformAuditEvent.count({ where });
 
@@ -450,7 +455,7 @@ async function main(): Promise<void> {
     check('filter by actor (the owner): only that actor\'s events, with the actor\'s name', byActor.json.data.length > 10 && byActor.json.data.every((e: any) => e.actorId === ownerId && e.actorName === 'Phase3 Owner') && (await audit(`?actorId=${UUID0}`)).json.meta.total === 0);
     const bySchool = await audit(`?schoolId=${S4.id}&limit=200`);
     check('filter by target school: only that school\'s events, carrying its name and code', bySchool.json.data.length > 0 && bySchool.json.data.every((e: any) => e.schoolId === S4.id && e.schoolCode === `P3-${RUN}-S4`));
-    check('filter by actor type and by target type/target id', (await audit('?actorType=SYSTEM&limit=200')).json.data.every((e: any) => e.actorType === 'SYSTEM') && (await audit('?actorType=SYSTEM')).json.meta.total === (await prisma.platformAuditEvent.count({ where: { actorType: 'SYSTEM' } })) && (await audit(`?targetType=ADMIN&targetId=${S4.adminId}&limit=200`)).json.data.every((e: any) => e.targetType === 'ADMIN' && e.targetId === S4.adminId) && (await audit(`?actorType=SCHOOL_ADMIN&schoolId=${S4.id}`)).json.data.every((e: any) => e.action === 'ADMIN_PASSWORD_CHANGED'));
+    check('filter by actor type and by target type/target id', (await audit('?actorType=SYSTEM&limit=200')).json.data.every((e: any) => e.actorType === 'SYSTEM') && (await audit('?actorType=SYSTEM')).json.meta.total === (await prisma.platformAuditEvent.count({ where: { actorType: 'SYSTEM' } })) && (await audit(`?targetType=ADMIN&targetId=${S4.adminId}&limit=200`)).json.data.every((e: any) => e.targetType === 'ADMIN' && e.targetId === S4.adminId) && (await audit(`?actorType=SCHOOL_ADMIN&schoolId=${S4.id}`)).json.data.map((e: any) => e.action).sort().join() === 'ADMIN_PASSWORD_CHANGED,SCHOOL_ADMIN_REGISTERED');
     const bySearch = await audit(`?search=${encodeURIComponent(`p3-${RUN}-s4`.toLowerCase())}&limit=200`);
     check('search by school code or name (case-insensitive): the events of the matching schools only', bySearch.json.data.length > 0 && bySearch.json.data.every((e: any) => e.schoolId === S4.id) && (await audit('?search=zzz-no-such-school-zzz')).json.meta.total === 0 && (await audit(`?search=${encodeURIComponent(`Phase3 School S4`)}`)).json.data.every((e: any) => e.schoolId === S4.id));
     const today = dayStr(0);
@@ -462,7 +467,7 @@ async function main(): Promise<void> {
     check('...and an ISO instant is exact: from = an event\'s own instant includes it, one millisecond later excludes it', (await audit(`?schoolId=${S4.id}&from=${encodeURIComponent(iso)}&limit=200`)).json.data.some((e: any) => e.id === firstEvent!.id) && !(await audit(`?schoolId=${S4.id}&from=${encodeURIComponent(new Date(firstEvent!.createdAt.getTime() + 1).toISOString())}&limit=200`)).json.data.some((e: any) => e.id === firstEvent!.id));
     const badAudit = await Promise.all(['?action=NOPE', '?actorId=abc', '?schoolId=abc', '?targetId=abc', '?targetType=PLANET', '?from=yesterday', '?from=2026-02-30', '?to=2026-13-01', `?from=${dayStr(5)}&to=${dayStr(1)}`, '?limit=0', '?limit=201', '?offset=-1', '?foo=bar', '?search='].map((q) => audit(q)));
     check('invalid filters are 400: unknown action, malformed ids, bad or impossible dates, to before from, limit 0 or 201, negative offset, unknown parameter, empty search', badAudit.every((r) => r.status === 400), badAudit.map((r) => r.status).join(','));
-    check('no credential, hash, token or temporary password is ever in the audit API, across ALL events', (await audit('?limit=200')).res.body.length > 0 && !SECRETISH.test(all.res.body) && !all.res.body.includes(tmp) && !all.res.body.includes(S1.tempPassword) && !/"temporaryPassword"|"password"/i.test(all.res.body));
+    check('no credential, hash, token or temporary password is ever in the audit API, across ALL events', (await audit('?limit=200')).res.body.length > 0 && !SECRETISH.test(all.res.body) && !all.res.body.includes(tmp) && !all.res.body.includes(S1.registrationCode) && !/"temporaryPassword"|"password"/i.test(all.res.body));
     const planted = await prisma.platformAuditEvent.create({ data: { actorType: 'SYSTEM', action: 'SCHOOL_CREATED', targetType: 'SCHOOL', targetId: S4.id, schoolId: S4.id, metadata: { plan: 'OK', password: 'Planted#Secret-1', passwordHash: 'pbkdf2$planted', sessionToken: 'x', nested: { a: 1 } } } });
     const readPlanted = (await audit(`?actorType=SYSTEM&schoolId=${S4.id}`)).json.data.find((e: any) => e.id === planted.id);
     check('defence in depth: forbidden metadata keys planted straight into the table are still filtered out on READ', readPlanted?.metadata?.plan === 'OK' && Object.keys(readPlanted.metadata).join() === 'plan' && JSON.stringify(scrubMetadata({ password: 'x', Secret: 'y', plan: 'A', n: { a: 1 }, k: null })) === '{"plan":"A","k":null}');

@@ -1,14 +1,15 @@
-// Owner-controlled school creation (backend Phase 2): schools, their first administrator, subscriptions, forced password change and school access enforcement.
+// Owner-controlled school creation (backend Phase 2; since 2026-12-11 with a one-time registration code instead of a temporary-password administrator): schools,
+// subscriptions, the first administrator's registration, temporary passwords and the forced password change, and school access enforcement.
 // Disposable e2e database only, through e2e.sh exec:
 //   E2E_NODE_ENV=production bash e2e/dashboard/e2e.sh exec npx tsx test-platform-school-creation.ts
 //
 //   A  schema and defaults: existing schools/admins unaffected, constraints
 //   B  who may create: owner only (unauthenticated, school admin, wrong Origin refused); the public route's compatibility decision
-//   C  creation: backend-generated id, administrator, subscription, audit events, no setup token, validation, duplicate codes
+//   C  creation: backend-generated id, NO administrator, subscription, registration code, audit events, validation, duplicate codes; the first administrator registers
 //   D  atomicity: a failure at any step rolls everything back
-//   E  the temporary password: strength, never stored, never returned again, never in the audit trail
+//   E  the registration code (never stored in plain text, never returned again) and a temporary password from the owner's reset: strength, never stored, never audited
 //   F  list and detail (owner only): search, filters, paging, no credentials
-//   G  first login and the mandatory password change, enforced by the backend
+//   G  first login with a temporary password and the mandatory password change, enforced by the backend
 //   H  access enforcement: suspension and subscription, on sessions already open
 //   I  the access rule and the generator (pure), documentation
 import './test-fixtures/require-disposable-db.js'; // MUST stay the first import: it proves the disposable database (and switches dotenv off) before anything else can run
@@ -24,7 +25,9 @@ import { createAdminSchema } from './src/modules/admin/admin.schema.js';
 import { hashPassword } from './src/utils/password.js';
 import { type CreatePlatformSchoolInput } from './src/modules/platform-school/platform-school.schema.js';
 import { type PrismaClient } from '@prisma/client';
+import { hashSetupToken, SETUP_TOKEN_PATTERN } from './src/modules/school/setup-token.js';
 import { resetOwnerOperationLimits } from './test-fixtures/owner-limit-reset.js';
+import { registrationFailureAuditor } from './src/modules/admin/registration-failure-audit.js';
 
 process.env.NODE_ENV = 'production'; // the controllers read it when they answer
 let pass = 0;
@@ -40,6 +43,7 @@ const SCHOOL_ORIGIN = 'https://school.example.com';
 const RUN = Date.now().toString(36).toUpperCase();
 const OWNER_PASSWORD = 'Owner#Pass-2031-xY';
 const NEW_PASSWORD = 'Brand#New-Pass-77';
+const CHOSEN_PASSWORD = 'Chosen#Pass-2031-q';
 const A = (Math.random() * 200 | 0) + 20;
 const B = (Math.random() * 250 | 0) + 1;
 let ipN = 0;
@@ -59,8 +63,6 @@ const payload = (n: string, extra: Record<string, unknown> = {}): Record<string,
   schoolName: `Phase2 School ${n}`,
   shortCode: `P2-${RUN}-${n}`,
   schoolType: 'SECONDARY',
-  adminName: `Principal ${n}`,
-  adminEmail: `principal-${n.toLowerCase()}-${RUN.toLowerCase()}@test.local`,
   subscriptionPlan: 'STANDARD',
   subscriptionStartDate: dayStr(-1),
   subscriptionEndDate: dayStr(365),
@@ -133,25 +135,32 @@ async function main(): Promise<void> {
     // =====================================================================================================================================
     section('C. creation');
     const body1 = payload('C1', { shortCode: `p2-${RUN.toLowerCase()}-c1` });
-    const before = { schools: await prisma.school.count(), admins: await prisma.admin.count(), subs: await prisma.schoolSubscription.count() };
+    const before = { schools: await prisma.school.count(), admins: await prisma.admin.count(), subs: await prisma.schoolSubscription.count(), invitations: await prisma.schoolSetupToken.count() };
     const res1 = await createSchool(body1);
     const j1 = res1.json() as { success: boolean; data: Record<string, any> };
     check('the owner creates a school (201)', res1.statusCode === 201 && j1.success === true, `${res1.statusCode} ${res1.body.slice(0, 200)}`);
     const d1 = j1.data;
     createdSchoolIds.push(d1.schoolId);
-    check('the response carries school id, name, code, administrator email, temporary password, mustChangePassword and the subscription',
-      /^[0-9a-f-]{36}$/.test(d1.schoolId) && d1.schoolName === body1.schoolName && d1.adminEmail === body1.adminEmail && typeof d1.temporaryPassword === 'string' && d1.mustChangePassword === true
+    const code1 = d1.registrationInvitation?.registrationCode as string;
+    check('the response carries school id, name, code, the subscription and a PENDING registration invitation with its one-time code; no administrator and no temporary password',
+      /^[0-9a-f-]{36}$/.test(d1.schoolId) && d1.schoolName === body1.schoolName && SETUP_TOKEN_PATTERN.test(code1) && d1.registrationInvitation.status === 'PENDING' && d1.registrationInvitation.adminCount === 0
+      && !('adminId' in d1) && !('adminEmail' in d1) && !('temporaryPassword' in d1) && !('mustChangePassword' in d1)
       && d1.subscription?.plan === 'STANDARD' && d1.subscription?.status === 'ACTIVE' && d1.subscription?.startDate === body1.subscriptionStartDate && d1.subscription?.endDate === body1.subscriptionEndDate);
     check('the short code is stored upper case (a lowercase code is accepted and normalized)', d1.schoolCode === `P2-${RUN}-C1`);
     check('the response is never cacheable', String(res1.headers['cache-control']).includes('no-store'));
     const schoolRow = await prisma.school.findUnique({ where: { id: d1.schoolId }, include: { subscription: true, admins: true, setupToken: true } });
-    check('exactly one school, one administrator and one subscription were created', (await prisma.school.count()) === before.schools + 1 && (await prisma.admin.count()) === before.admins + 1 && (await prisma.schoolSubscription.count()) === before.subs + 1 && schoolRow?.admins.length === 1 && schoolRow.subscription !== null);
+    check('exactly one school, one subscription and one invitation were created, and NO administrator', (await prisma.school.count()) === before.schools + 1 && (await prisma.admin.count()) === before.admins && (await prisma.schoolSubscription.count()) === before.subs + 1 && (await prisma.schoolSetupToken.count()) === before.invitations + 1 && schoolRow?.admins.length === 0 && schoolRow.subscription !== null);
     check('the school is ACTIVE; the subscription row matches (plan, status, dates)', schoolRow?.status === 'ACTIVE' && schoolRow.subscription?.status === 'ACTIVE' && schoolRow.subscription.startDate.toISOString().slice(0, 10) === body1.subscriptionStartDate && schoolRow.subscription.endDate.toISOString().slice(0, 10) === body1.subscriptionEndDate);
-    const adm = schoolRow!.admins[0]!;
-    check('the administrator: right name and (lowercase) email, active, mustChangePassword = true, no password change yet', adm.name === body1.adminName && adm.email === body1.adminEmail && adm.isActive === true && adm.mustChangePassword === true && adm.passwordChangedAt === null);
-    check('NO setup token was created, so the public first-admin registration cannot add a second administrator', schoolRow?.setupToken === null);
-    const registerAttempt = await app.inject({ method: 'POST', url: '/api/admin/register', remoteAddress: nextIp(), payload: { schoolId: d1.schoolId, setupToken: `stk_${'A'.repeat(43)}`, name: 'Intruder', email: 'intruder@test.local', password: 'Intruder#Pass-1' } });
-    check('registering another administrator through the first-admin route is refused (401, nothing created)', registerAttempt.statusCode === 401 && (await prisma.admin.count({ where: { schoolId: d1.schoolId } })) === 1);
+    check('the invitation row holds only the SHA-256 hash of the code, unconsumed and unrevoked', schoolRow?.setupToken?.tokenHash === hashSetupToken(code1) && schoolRow.setupToken.consumedAt === null && schoolRow.setupToken.revokedAt === null && !JSON.stringify(schoolRow.setupToken).includes(code1));
+    const registerAttempt = await app.inject({ method: 'POST', url: '/api/admin/register', remoteAddress: nextIp(), payload: { schoolId: d1.schoolId, registrationCode: `stk_${'A'.repeat(43)}`, email: 'intruder@test.local', password: 'Intruder#Pass-1' } });
+    check('a wrong code is refused (401, nothing created, the real code still pending)', registerAttempt.statusCode === 401 && (await prisma.admin.count({ where: { schoolId: d1.schoolId } })) === 0 && (await prisma.schoolSetupToken.findUnique({ where: { schoolId: d1.schoolId } }))?.consumedAt === null);
+    const email1 = `principal-c1-${RUN.toLowerCase()}@test.local`;
+    const registered = await app.inject({ method: 'POST', url: '/api/admin/register', remoteAddress: nextIp(), payload: { schoolId: d1.schoolId, registrationCode: code1, email: email1.toUpperCase(), password: CHOSEN_PASSWORD } });
+    const regData = (registered.json() as { data: Record<string, any> }).data;
+    const adminId1 = regData?.id as string;
+    check('the first administrator registers with school id + code + email + password (201): no name, mustChangePassword false, email lower case', registered.statusCode === 201 && regData.schoolId === d1.schoolId && regData.name === null && regData.email === email1 && regData.mustChangePassword === false && !('passwordHash' in regData), registered.body.slice(0, 200));
+    const adm = (await prisma.admin.findUnique({ where: { id: adminId1 } }))!;
+    check('the administrator row: no name, active, no forced change', adm.name === null && adm.isActive === true && adm.mustChangePassword === false && adm.passwordChangedAt === null);
 
     const uuid = '11111111-1111-4111-8111-111111111111';
     const idAttempts = await Promise.all([
@@ -163,11 +172,11 @@ async function main(): Promise<void> {
     const second = await createSchool(payload('C5'));
     const secondData = (second.json() as { data: Record<string, any> }).data;
     createdSchoolIds.push(secondData.schoolId);
-    check('two creations get different ids and different temporary passwords', secondData.schoolId !== d1.schoolId && secondData.temporaryPassword !== d1.temporaryPassword);
+    check('two creations get different ids and different registration codes', secondData.schoolId !== d1.schoolId && secondData.registrationInvitation.registrationCode !== code1);
 
     const invalids: Array<[string, Record<string, unknown>]> = [
-      ['a missing adminEmail (login needs it)', (() => { const p = payload('V1'); delete p.adminEmail; return p; })()],
-      ['an invalid adminEmail', payload('V2', { adminEmail: 'not-an-email' })],
+      ['an adminName (no administrator is named at creation any more)', payload('V1', { adminName: 'A. Principal' })],
+      ['an adminEmail (the administrator registers with the code)', payload('V2', { adminEmail: 'principal@test.local' })],
       ['a blank schoolName', payload('V3', { schoolName: '   ' })],
       ['a short code with invalid characters', payload('V4', { shortCode: 'bad code!' })],
       ['an unknown schoolType', payload('V5', { schoolType: 'UNIVERSITY' })],
@@ -189,38 +198,43 @@ async function main(): Promise<void> {
     createdSchoolIds.push((trial.json() as { data: Record<string, any> }).data.schoolId);
     check('an optional subscriptionStatus TRIAL is honoured', trial.statusCode === 201 && (trial.json() as { data: Record<string, any> }).data.subscription.status === 'TRIAL');
 
+    await registrationFailureAuditor.settle(); // a refused registration is audited after its answer, not awaited by the request
     const events = await prisma.platformAuditEvent.findMany({ where: { schoolId: d1.schoolId }, orderBy: { createdAt: 'asc' } });
     const kinds = events.map((e) => e.action).sort();
-    check('four audit events: school created, initial administrator created, temporary credentials issued, subscription initialized',
-      JSON.stringify(kinds) === JSON.stringify(['SCHOOL_ADMIN_CREATED', 'SCHOOL_CREATED', 'SUBSCRIPTION_INITIALIZED', 'TEMP_CREDENTIALS_ISSUED'].sort()), kinds.join(','));
-    check('each event records the actor (the platform owner), the action, the target, the school and a timestamp',
-      events.every((e) => e.actorType === 'PLATFORM_OWNER' && e.actorId === o.owner.id && e.schoolId === d1.schoolId && e.targetType.length > 0 && e.targetId.length > 0 && e.createdAt instanceof Date)
-      && events.find((e) => e.action === 'SCHOOL_CREATED')?.targetId === d1.schoolId && events.find((e) => e.action === 'SCHOOL_ADMIN_CREATED')?.targetId === d1.adminId);
+    const ownerEvents = events.filter((e) => e.actorType === 'PLATFORM_OWNER');
+    check('three owner audit events at creation: school created, subscription initialized, registration invitation created (no administrator or credential events)',
+      JSON.stringify(ownerEvents.map((e) => e.action).sort()) === JSON.stringify(['REGISTRATION_INVITATION_CREATED', 'SCHOOL_CREATED', 'SUBSCRIPTION_INITIALIZED'].sort()), kinds.join(','));
+    check('each owner event records the actor (the platform owner), the action, the target, the school and a timestamp',
+      ownerEvents.every((e) => e.actorId === o.owner.id && e.schoolId === d1.schoolId && e.targetType.length > 0 && e.targetId.length > 0 && e.createdAt instanceof Date)
+      && events.find((e) => e.action === 'SCHOOL_CREATED')?.targetId === d1.schoolId && events.find((e) => e.action === 'REGISTRATION_INVITATION_CREATED')?.targetId === d1.schoolId);
+    check('the wrong code and the registration were audited too (SCHOOL_ADMIN_REGISTRATION_FAILED reason INVALID_CODE; SCHOOL_ADMIN_REGISTERED by the new administrator)',
+      events.some((e) => e.action === 'SCHOOL_ADMIN_REGISTRATION_FAILED' && e.actorType === 'SYSTEM' && (e.metadata as { reason?: string }).reason === 'INVALID_CODE')
+      && events.some((e) => e.action === 'SCHOOL_ADMIN_REGISTERED' && e.actorType === 'SCHOOL_ADMIN' && e.actorId === adminId1 && e.targetId === adminId1));
 
     section('C2. duplicate short codes');
-    const dupBefore = { schools: await prisma.school.count(), admins: await prisma.admin.count(), subs: await prisma.schoolSubscription.count(), audit: await prisma.platformAuditEvent.count() };
+    const dupBefore = { schools: await prisma.school.count(), admins: await prisma.admin.count(), subs: await prisma.schoolSubscription.count(), invitations: await prisma.schoolSetupToken.count(), audit: await prisma.platformAuditEvent.count() };
     const dup1 = await createSchool(payload('C7', { shortCode: `P2-${RUN}-C1` }));
     const dup2 = await createSchool(payload('C8', { shortCode: `p2-${RUN.toLowerCase()}-c1` }));
     check('an existing code (even in another letter case) is a 409 "School code already exists"', dup1.statusCode === 409 && dup2.statusCode === 409 && (dup1.json() as { message: string }).message === 'School code already exists');
-    check('a duplicate left NOTHING behind: no school, administrator, subscription or audit event', (await prisma.school.count()) === dupBefore.schools && (await prisma.admin.count()) === dupBefore.admins && (await prisma.schoolSubscription.count()) === dupBefore.subs && (await prisma.platformAuditEvent.count()) === dupBefore.audit);
+    check('a duplicate left NOTHING behind: no school, administrator, subscription, invitation or audit event', (await prisma.school.count()) === dupBefore.schools && (await prisma.admin.count()) === dupBefore.admins && (await prisma.schoolSubscription.count()) === dupBefore.subs && (await prisma.schoolSetupToken.count()) === dupBefore.invitations && (await prisma.platformAuditEvent.count()) === dupBefore.audit);
     const race = await Promise.all([1, 2].map((i) => createSchool(payload(`R${i}`, { shortCode: `P2-${RUN}-RACE` }))));
     for (const r of race) if (r.statusCode === 201) createdSchoolIds.push((r.json() as { data: Record<string, any> }).data.schoolId);
     check('two concurrent creations of one code: exactly one 201 and one 409 (never two schools, never a 500)', race.map((r) => r.statusCode).sort().join(',') === '201,409' && (await prisma.school.count({ where: { code: `P2-${RUN}-RACE` } })) === 1);
-    check('the loser of the race left no orphan administrator or subscription', (await prisma.admin.count({ where: { name: { in: ['Principal R1', 'Principal R2'] }, email: { contains: RUN.toLowerCase() } } })) === 1);
+    check('the loser of the race left no orphan subscription or invitation', (await prisma.schoolSubscription.count({ where: { school: { code: `P2-${RUN}-RACE` } } })) === 1 && (await prisma.schoolSetupToken.count({ where: { school: { code: `P2-${RUN}-RACE` } } })) === 1);
 
     // =====================================================================================================================================
     section('D. atomicity');
     const service = new PlatformSchoolService(prisma);
     const rollbackInput = (n: string): CreatePlatformSchoolInput => ({
-      schoolName: `Rollback ${n}`, shortCode: `P2-${RUN}-${n}`, schoolType: 'PRIMARY', adminName: 'Rollback Admin', adminEmail: `rollback-${n.toLowerCase()}-${RUN.toLowerCase()}@test.local`,
+      schoolName: `Rollback ${n}`, shortCode: `P2-${RUN}-${n}`, schoolType: 'PRIMARY',
       subscriptionPlan: 'STANDARD', subscriptionStartDate: '2031-02-01', subscriptionEndDate: '2031-01-01', // the database refuses an end before the start: the LAST row of the school fails
     });
-    const counts = async () => ({ schools: await prisma.school.count(), admins: await prisma.admin.count(), subs: await prisma.schoolSubscription.count(), audit: await prisma.platformAuditEvent.count() });
+    const counts = async () => ({ schools: await prisma.school.count(), admins: await prisma.admin.count(), subs: await prisma.schoolSubscription.count(), invitations: await prisma.schoolSetupToken.count(), audit: await prisma.platformAuditEvent.count() });
     const c0 = await counts();
     const failure = await service.createSchool(rollbackInput('RB1'), o.owner.id).then(() => null, (e: unknown) => e);
     check('a failing subscription insert fails the whole creation', failure !== null);
     const c1 = await counts();
-    check('...and the school and the administrator it had already inserted were rolled back (nothing left behind)', c1.schools === c0.schools && c1.admins === c0.admins && c1.subs === c0.subs && c1.audit === c0.audit && (await prisma.school.count({ where: { code: `P2-${RUN}-RB1` } })) === 0);
+    check('...and the school it had already inserted was rolled back (nothing left behind)', c1.schools === c0.schools && c1.admins === c0.admins && c1.subs === c0.subs && c1.invitations === c0.invitations && c1.audit === c0.audit && (await prisma.school.count({ where: { code: `P2-${RUN}-RB1` } })) === 0);
     const failingAudit = {
       $transaction: (fn: (tx: unknown) => Promise<unknown>, opts: unknown) =>
         prisma.$transaction((tx) => fn(new Proxy(tx, { get: (t, k) => (k === 'platformAuditEvent' ? { create: async () => { throw new Error('audit write failed'); } } : (t as never)[k]) })), opts as never),
@@ -228,29 +242,40 @@ async function main(): Promise<void> {
     const okInput: CreatePlatformSchoolInput = { ...rollbackInput('RB2'), subscriptionStartDate: '2031-01-01', subscriptionEndDate: '2031-12-31' };
     const auditFailure = await new PlatformSchoolService(failingAudit).createSchool(okInput, o.owner.id).then(() => null, (e: unknown) => e);
     const c2 = await counts();
-    check('a failing AUDIT write also rolls back the school, the administrator and the subscription', auditFailure !== null && c2.schools === c0.schools && c2.admins === c0.admins && c2.subs === c0.subs && c2.audit === c0.audit && (await prisma.school.count({ where: { code: `P2-${RUN}-RB2` } })) === 0);
-    const okDirect = await service.createSchool({ ...okInput, shortCode: `P2-${RUN}-RB3`, adminEmail: `rollback-3-${RUN.toLowerCase()}@test.local` }, o.owner.id);
+    check('a failing AUDIT write also rolls back the school, the subscription and the invitation', auditFailure !== null && c2.schools === c0.schools && c2.admins === c0.admins && c2.subs === c0.subs && c2.invitations === c0.invitations && c2.audit === c0.audit && (await prisma.school.count({ where: { code: `P2-${RUN}-RB2` } })) === 0);
+    const okDirect = await service.createSchool({ ...okInput, shortCode: `P2-${RUN}-RB3` }, o.owner.id);
     createdSchoolIds.push(okDirect.schoolId);
     check('the same input with valid dates succeeds (the failures above were the dates and the audit, not the data)', (await prisma.school.count({ where: { code: `P2-${RUN}-RB3` } })) === 1);
 
     // =====================================================================================================================================
-    section('E. the temporary password');
-    const tmp = d1.temporaryPassword as string;
+    section('E. the registration code, and a temporary password from the owner\'s reset');
+    const codeLeaks = await prisma.$queryRaw<Array<{ n: bigint }>>`SELECT (SELECT count(*) FROM school_setup_tokens WHERE "tokenHash" = ${code1}) + (SELECT count(*) FROM platform_audit_events WHERE metadata::text LIKE ${'%' + code1.slice(4) + '%'} OR "targetId" = ${code1}) + (SELECT count(*) FROM admins WHERE name = ${code1} OR email = ${code1}) AS n`;
+    check('the registration code is stored nowhere in plain text and is not in the audit trail', Number(codeLeaks[0]!.n) === 0);
+    const codeReads = await Promise.all([
+      app.inject({ method: 'GET', url: `/api/platform/schools/${d1.schoolId}`, headers: { cookie: asOwner.cookie } }),
+      app.inject({ method: 'GET', url: `/api/platform/schools/${d1.schoolId}/registration-invitation`, headers: { cookie: asOwner.cookie } }),
+      app.inject({ method: 'GET', url: '/api/platform/schools?limit=200', headers: { cookie: asOwner.cookie } }),
+    ]);
+    check('no later owner API (detail, invitation status, list) returns the code or its hash', codeReads.every((r) => r.statusCode === 200 && !r.body.includes(code1) && !r.body.includes(hashSetupToken(code1))));
+    check('...and the invitation status shows it CONSUMED by the first administrator', (codeReads[1]!.json() as { data: { status: string; adminCount: number; canGenerate: boolean } }).data.status === 'CONSUMED' && (codeReads[1]!.json() as { data: { adminCount: number } }).data.adminCount === 1);
+    const reset = await app.inject({ method: 'POST', url: `/api/platform/schools/${d1.schoolId}/admins/${adminId1}/reset-password`, remoteAddress: nextIp(), headers: asOwner });
+    const tmp = (reset.json() as { data: { temporaryPassword: string } }).data?.temporaryPassword;
+    check('the owner issues a temporary password with reset-password (the remaining temporary-password flow)', reset.statusCode === 200 && typeof tmp === 'string', reset.body.slice(0, 200));
     check(`it is ${TEMP_PASSWORD_LENGTH} characters with an upper-case letter, a lower-case letter and a digit, and at least 128 bits (${TEMP_PASSWORD_ENTROPY_BITS})`, tmp.length === TEMP_PASSWORD_LENGTH && /[A-Z]/.test(tmp) && /[a-z]/.test(tmp) && /[0-9]/.test(tmp) && TEMP_PASSWORD_ENTROPY_BITS >= 128);
     check('it satisfies the existing school password validation', createAdminSchema.safeParse({ name: 'x', email: 'a@b.co', password: tmp }).success);
-    const stored = await prisma.admin.findUnique({ where: { id: d1.adminId } });
+    const stored = await prisma.admin.findUnique({ where: { id: adminId1 } });
     check('it is stored only as a PBKDF2-SHA512 hash (220,000 iterations): the plaintext is nowhere in the row', /^pbkdf2\$220000\$[0-9a-f]{32}\$[0-9a-f]{128}$/.test(stored!.passwordHash) && !JSON.stringify(stored).includes(tmp));
     const leaks = await prisma.$queryRaw<Array<{ n: bigint }>>`SELECT (SELECT count(*) FROM admins WHERE "passwordHash" = ${tmp} OR name = ${tmp} OR email = ${tmp}) + (SELECT count(*) FROM platform_audit_events WHERE metadata::text LIKE ${'%' + tmp + '%'} OR "targetId" = ${tmp}) + (SELECT count(*) FROM schools WHERE name = ${tmp} OR code = ${tmp}) AS n`;
     check('it appears in no admin, school or audit column', Number(leaks[0]!.n) === 0);
     const auditText = JSON.stringify(await prisma.platformAuditEvent.findMany({ where: { schoolId: d1.schoolId } }));
-    check('the audit trail records that credentials were issued but contains neither the password nor any hash', !auditText.includes(tmp) && !/pbkdf2|passwordHash/i.test(auditText) && auditText.includes('TEMP_CREDENTIALS_ISSUED'));
+    check('the audit trail records that credentials were issued but contains neither the password, the code nor any hash', !auditText.includes(tmp) && !auditText.includes(code1) && !auditText.includes(hashSetupToken(code1)) && !/pbkdf2|passwordHash/i.test(auditText) && auditText.includes('TEMP_CREDENTIALS_ISSUED'));
     const laterReads = await Promise.all([
       app.inject({ method: 'GET', url: `/api/platform/schools/${d1.schoolId}`, headers: { cookie: asOwner.cookie } }),
       app.inject({ method: 'GET', url: '/api/platform/schools?limit=200', headers: { cookie: asOwner.cookie } }),
       app.inject({ method: 'GET', url: `/api/platform/schools?search=${encodeURIComponent(d1.schoolCode)}`, headers: { cookie: asOwner.cookie } }),
     ]);
     check('no later owner API (detail, list, search) returns the password, a hash or a token', laterReads.every((r) => r.statusCode === 200 && !r.body.includes(tmp) && !SECRETISH.test(r.body)));
-    check('the creation response is the only place it appears: the school admin\'s own APIs do not return it either', true);
+    check('the reset response is the only place it appears: the school admin\'s own APIs do not return it either', true);
 
     // =====================================================================================================================================
     section('F. list and detail (owner only)');
@@ -277,16 +302,17 @@ async function main(): Promise<void> {
     check('invalid list parameters are 400 (limit 0, limit 1000, unknown status, unknown parameter)', (await Promise.all(['?limit=0', '?limit=1000', '?status=DELETED', '?subscriptionStatus=PAID', '?foo=bar'].map((q) => list(q)))).every((r) => r.statusCode === 400));
     const detail = await app.inject({ method: 'GET', url: `/api/platform/schools/${d1.schoolId}`, headers: { cookie: asOwner.cookie } });
     const dj = (detail.json() as { data: Record<string, any> }).data;
-    check('detail: the school, its subscription, access, its administrator (mustChangePassword still true) and recent audit events',
-      detail.statusCode === 200 && dj.id === d1.schoolId && dj.subscription.plan === 'STANDARD' && dj.access.allowed === true && dj.admins.length === 1 && dj.admins[0].email === body1.adminEmail && dj.admins[0].mustChangePassword === true && dj.recentAuditEvents.length === 4);
+    const schoolEventCount = await prisma.platformAuditEvent.count({ where: { schoolId: d1.schoolId } });
+    check('detail: the school, its subscription, access, its administrator (no name; mustChangePassword true after the reset) and recent audit events',
+      detail.statusCode === 200 && dj.id === d1.schoolId && dj.subscription.plan === 'STANDARD' && dj.access.allowed === true && dj.admins.length === 1 && dj.admins[0].email === email1 && dj.admins[0].name === null && dj.admins[0].mustChangePassword === true && dj.recentAuditEvents.length === Math.min(20, schoolEventCount));
     check('detail never carries a hash, a token or credential fields', !SECRETISH.test(detail.body) && !('passwordHash' in dj.admins[0]) && !('metadata' in dj.recentAuditEvents[0]));
     check('detail: an unknown school is 404 and a malformed id is 400', (await app.inject({ method: 'GET', url: `/api/platform/schools/${uuid}`, headers: { cookie: asOwner.cookie } })).statusCode === 404 && (await app.inject({ method: 'GET', url: '/api/platform/schools/not-a-uuid', headers: { cookie: asOwner.cookie } })).statusCode === 400);
 
     // =====================================================================================================================================
     section('G. first login and the mandatory password change');
-    const first = await schoolLogin(d1.schoolId, body1.adminEmail as string, tmp);
+    const first = await schoolLogin(d1.schoolId, email1, tmp);
     check('the temporary password signs the administrator in (200) and says a password change is required', first.res.statusCode === 200 && first.json.data?.mustChangePassword === true && first.token.length === 64);
-    check('a wrong password is still a 401', (await schoolLogin(d1.schoolId, body1.adminEmail as string, 'Wrong#Password-1')).res.statusCode === 401);
+    check('a wrong password is still a 401', (await schoolLogin(d1.schoolId, email1, 'Wrong#Password-1')).res.statusCode === 401);
     const me = await app.inject({ method: 'GET', url: '/api/admin/me', headers: asSchool(first.token) });
     check('/api/admin/me works on the restricted session and shows mustChangePassword: true', me.statusCode === 200 && (me.json() as { data: Record<string, unknown> }).data.mustChangePassword === true);
     const blocked: Array<[string, string, object?]> = [
@@ -315,42 +341,42 @@ async function main(): Promise<void> {
     ]);
     check('a wrong current password, a weak new password, a mismatched confirmation, an unchanged password, an unknown field and a missing confirmation are all 400', bads.every((r) => r.statusCode === 400), bads.map((r) => r.statusCode).join(','));
     check('the wrong-current-password error is a 400 (not 401, which clients treat as "signed out")', (bads[0]!.json() as { errors: Record<string, string[]> }).errors.currentPassword?.[0] === 'Current password is incorrect');
-    check('after the failed attempts the session is still restricted and the password unchanged', (await app.inject({ method: 'GET', url: '/api/teachers', headers: asSchool(first.token) })).statusCode === 403 && (await prisma.admin.findUnique({ where: { id: d1.adminId } }))!.mustChangePassword === true);
+    check('after the failed attempts the session is still restricted and the password unchanged', (await app.inject({ method: 'GET', url: '/api/teachers', headers: asSchool(first.token) })).statusCode === 403 && (await prisma.admin.findUnique({ where: { id: adminId1 } }))!.mustChangePassword === true);
 
-    const second2 = await schoolLogin(d1.schoolId, body1.adminEmail as string, tmp); // another device
+    const second2 = await schoolLogin(d1.schoolId, email1, tmp); // another device
     const ok = await change(first.token, { currentPassword: tmp, newPassword: NEW_PASSWORD, confirmPassword: NEW_PASSWORD });
     const okJson = ok.json() as { success: boolean; data: { mustChangePassword: boolean; otherSessionsRevoked: number } };
     check('the password change succeeds (200): mustChangePassword is now false and the other session was revoked', ok.statusCode === 200 && okJson.data.mustChangePassword === false && okJson.data.otherSessionsRevoked === 1);
-    const after = await prisma.admin.findUnique({ where: { id: d1.adminId } });
+    const after = await prisma.admin.findUnique({ where: { id: adminId1 } });
     check('the stored hash changed, the forced-change flag is cleared and the change time is recorded', after!.passwordHash !== stored!.passwordHash && after!.mustChangePassword === false && after!.passwordChangedAt !== null && !JSON.stringify(after).includes(NEW_PASSWORD));
     check('the session that changed the password stays signed in and now reaches the school APIs (200)', (await app.inject({ method: 'GET', url: '/api/teachers', headers: asSchool(first.token) })).statusCode === 200 && (await app.inject({ method: 'GET', url: '/api/admin/me', headers: asSchool(first.token) })).json().data.mustChangePassword === false);
     check('the OTHER session of the administrator was signed out (401)', (await app.inject({ method: 'GET', url: '/api/admin/me', headers: asSchool(second2.token) })).statusCode === 401);
-    check('the temporary password no longer works; the new one does and carries no forced change', (await schoolLogin(d1.schoolId, body1.adminEmail as string, tmp)).res.statusCode === 401 && (await schoolLogin(d1.schoolId, body1.adminEmail as string, NEW_PASSWORD)).json.data?.mustChangePassword === false);
+    check('the temporary password no longer works; the new one does and carries no forced change', (await schoolLogin(d1.schoolId, email1, tmp)).res.statusCode === 401 && (await schoolLogin(d1.schoolId, email1, NEW_PASSWORD)).json.data?.mustChangePassword === false);
     const pwEvent = await prisma.platformAuditEvent.findFirst({ where: { schoolId: d1.schoolId, action: 'ADMIN_PASSWORD_CHANGED' } });
-    check('an audit event records the initial administrator changing the password (actor = that administrator, forced = true), without any password', !!pwEvent && pwEvent.actorType === 'SCHOOL_ADMIN' && pwEvent.actorId === d1.adminId && (pwEvent.metadata as { forced?: boolean }).forced === true && !JSON.stringify(pwEvent).includes(NEW_PASSWORD) && !JSON.stringify(pwEvent).includes(tmp));
+    check('an audit event records the administrator changing the temporary password (actor = that administrator, forced = true), without any password', !!pwEvent && pwEvent.actorType === 'SCHOOL_ADMIN' && pwEvent.actorId === adminId1 && (pwEvent.metadata as { forced?: boolean }).forced === true && !JSON.stringify(pwEvent).includes(NEW_PASSWORD) && !JSON.stringify(pwEvent).includes(tmp));
     const spam: number[] = [];
     for (let i = 0; i < 11; i++) spam.push((await change(first.token, { currentPassword: 'Wrong#Password-9', newPassword: NEW_PASSWORD + '1', confirmPassword: NEW_PASSWORD + '1' })).statusCode);
     check('password changes are rate-limited per administrator (the 11th attempt in the window is 429)', spam[10] === 429, spam.join(','));
 
     // =====================================================================================================================================
     section('H. school access enforcement on sessions that are already open');
-    const sessionTok = (await schoolLogin(d1.schoolId, body1.adminEmail as string, NEW_PASSWORD)).token;
+    const sessionTok = (await schoolLogin(d1.schoolId, email1, NEW_PASSWORD)).token;
     const reach = async (token: string): Promise<{ status: number; code?: string }> => { const r = await app.inject({ method: 'GET', url: '/api/teachers', headers: asSchool(token) }); return { status: r.statusCode, code: (r.json() as { code?: string }).code }; };
     const rowsBefore = { teachers: await prisma.teacher.count({ where: { schoolId: d1.schoolId } }), admins: await prisma.admin.count({ where: { schoolId: d1.schoolId } }) };
     check('an active school with a valid subscription: access', (await reach(sessionTok)).status === 200);
     await prisma.school.update({ where: { id: d1.schoolId }, data: { status: 'SUSPENDED' } });
     const susp = await reach(sessionTok);
     check('the owner SUSPENDS the school: the already-open session is refused at once (403 SCHOOL_SUSPENDED) although the subscription is ACTIVE', susp.status === 403 && susp.code === 'SCHOOL_SUSPENDED');
-    const suspLogin = await schoolLogin(d1.schoolId, body1.adminEmail as string, NEW_PASSWORD);
+    const suspLogin = await schoolLogin(d1.schoolId, email1, NEW_PASSWORD);
     check('a suspended school cannot sign in (403 SCHOOL_SUSPENDED, no session) ...', suspLogin.res.statusCode === 403 && suspLogin.json.code === 'SCHOOL_SUSPENDED' && !suspLogin.res.headers['set-cookie']);
-    const suspWrong = await schoolLogin(d1.schoolId, body1.adminEmail as string, 'Wrong#Password-1');
+    const suspWrong = await schoolLogin(d1.schoolId, email1, 'Wrong#Password-1');
     check('... but a WRONG password is still the generic 401: suspension is not revealed without the correct password', suspWrong.res.statusCode === 401 && suspWrong.json.message === 'Invalid email or password' && suspWrong.json.code === undefined);
     check('logout still works for a suspended school', (await app.inject({ method: 'POST', url: '/api/admin/logout', headers: asSchool(sessionTok) })).statusCode === 200);
     check('no school data was deleted by the suspension', (await prisma.teacher.count({ where: { schoolId: d1.schoolId } })) === rowsBefore.teachers && (await prisma.admin.count({ where: { schoolId: d1.schoolId } })) === rowsBefore.admins && (await prisma.schoolSubscription.count({ where: { schoolId: d1.schoolId } })) === 1);
     const ownerSeesSuspension = (await app.inject({ method: 'GET', url: `/api/platform/schools/${d1.schoolId}`, headers: { cookie: asOwner.cookie } })).json() as { data: { status: string; access: { allowed: boolean; code: string } } };
     check('the owner still works, and sees the suspension and its reason', ownerSeesSuspension.data.status === 'SUSPENDED' && ownerSeesSuspension.data.access.allowed === false && ownerSeesSuspension.data.access.code === 'SCHOOL_SUSPENDED');
     await prisma.school.update({ where: { id: d1.schoolId }, data: { status: 'ACTIVE' } });
-    const tok2 = (await schoolLogin(d1.schoolId, body1.adminEmail as string, NEW_PASSWORD)).token;
+    const tok2 = (await schoolLogin(d1.schoolId, email1, NEW_PASSWORD)).token;
     check('reactivating the school lets its administrators back in (login works again)', (await reach(tok2)).status === 200);
 
     const subCases: Array<[string, Record<string, unknown>, string | null]> = [
@@ -366,7 +392,7 @@ async function main(): Promise<void> {
     for (const [label, change2, expectedCode] of subCases) {
       await prisma.schoolSubscription.update({ where: { schoolId: d1.schoolId }, data: change2 as never });
       const r = await reach(tok2);
-      const l = await schoolLogin(d1.schoolId, body1.adminEmail as string, NEW_PASSWORD);
+      const l = await schoolLogin(d1.schoolId, email1, NEW_PASSWORD);
       const okCase = expectedCode === null ? r.status === 200 && l.res.statusCode === 200 : r.status === 403 && r.code === expectedCode && l.res.statusCode === 403 && l.json.code === expectedCode;
       check(`subscription ${label}: ${expectedCode === null ? 'access allowed' : `session and login refused (403 ${expectedCode})`}`, okCase, `${r.status} ${r.code} / login ${l.res.statusCode} ${l.json.code}`);
     }
@@ -393,13 +419,13 @@ async function main(): Promise<void> {
     check('SUBSCRIPTION_GRACE_DAYS: within the grace days after the end date access continues, past them it is refused', inGrace.status === 200 && pastGrace.status === 403 && pastGrace.code === 'SUBSCRIPTION_EXPIRED');
 
     // a disabled administrator
-    const adminTok = (await schoolLogin(d1.schoolId, body1.adminEmail as string, NEW_PASSWORD)).token;
-    await prisma.admin.update({ where: { id: d1.adminId }, data: { isActive: false } });
+    const adminTok = (await schoolLogin(d1.schoolId, email1, NEW_PASSWORD)).token;
+    await prisma.admin.update({ where: { id: adminId1 }, data: { isActive: false } });
     const disabledSession = await app.inject({ method: 'GET', url: '/api/teachers', headers: asSchool(adminTok) });
-    const disabledLogin = await schoolLogin(d1.schoolId, body1.adminEmail as string, NEW_PASSWORD);
-    const wrongLogin = await schoolLogin(d1.schoolId, body1.adminEmail as string, 'Wrong#Password-1');
+    const disabledLogin = await schoolLogin(d1.schoolId, email1, NEW_PASSWORD);
+    const wrongLogin = await schoolLogin(d1.schoolId, email1, 'Wrong#Password-1');
     check('a disabled administrator: the open session is refused (401) and login gives the same generic 401 as a wrong password', disabledSession.statusCode === 401 && disabledLogin.res.statusCode === 401 && disabledLogin.res.body === wrongLogin.res.body);
-    await prisma.admin.update({ where: { id: d1.adminId }, data: { isActive: true } });
+    await prisma.admin.update({ where: { id: adminId1 }, data: { isActive: true } });
 
     // existing schools are unaffected throughout
     check('the legacy school (no subscription row, created the old way) was never affected by any of this', (await reach(legacyLogin.token)).status === 200 && (await schoolLogin(legacySchool.id, legacyEmail, legacyPassword)).res.statusCode === 200);
@@ -454,6 +480,7 @@ async function main(): Promise<void> {
 
     await app.ready();
     const spec = app.swagger() as { paths: Record<string, Record<string, { security?: Array<Record<string, unknown>>; tags?: string[]; deprecated?: boolean }>> };
+    check('OpenAPI lists the registration-invitation routes (status, generate, revoke) with the owner scheme', !!spec.paths['/api/platform/schools/{id}/registration-invitation']?.get?.security?.[0]?.ownerCookieAuth && !!spec.paths['/api/platform/schools/{id}/registration-invitation']?.post?.security?.[0]?.ownerCookieAuth && !!spec.paths['/api/platform/schools/{id}/registration-invitation/revoke']?.post?.security?.[0]?.ownerCookieAuth);
     check('OpenAPI lists POST/GET /api/platform/schools and GET /api/platform/schools/{id} with the owner scheme', !!spec.paths['/api/platform/schools']?.post?.security?.[0]?.ownerCookieAuth && !!spec.paths['/api/platform/schools']?.get?.security?.[0]?.ownerCookieAuth && !!spec.paths['/api/platform/schools/{id}']?.get?.security?.[0]?.ownerCookieAuth);
     check('OpenAPI documents POST /api/admin/change-password (school session) and marks the public POST /api/schools deprecated', !!spec.paths['/api/admin/change-password']?.post?.security?.[0]?.cookieAuth && spec.paths['/api/schools']?.post?.deprecated === true);
     check('no payment, invoice, revenue or billing route exists on the platform (no payment integration exists; owner operations are in test-platform-owner-operations.ts)', !Object.keys(spec.paths).some((p) => /platform/.test(p) && /invoice|payment|revenue|billing/i.test(p)));

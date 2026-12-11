@@ -42,7 +42,8 @@ section('A. layout');
 {
   const dirs = readdirSync(DIR).filter((d) => /^\d{14}_/.test(d)).sort();
   check('both migrations exist with a migration.sql', dirs.includes(SECURITY) && dirs.includes(IMMUTABLE) && raw(SECURITY).length > 0 && raw(IMMUTABLE).length > 0);
-  check('they sort AFTER the previous migration, in order (owner security, then immutability), and are the last two', dirs.indexOf(PREVIOUS) >= 0 && dirs.indexOf(SECURITY) === dirs.indexOf(PREVIOUS) + 1 && dirs.indexOf(IMMUTABLE) === dirs.indexOf(SECURITY) + 1 && dirs.at(-1) === IMMUTABLE);
+  // Later features add migrations after these two (20261211090000_add_registration_invitations): each must sort after IMMUTABLE, never between or before them.
+  check('they sort AFTER the previous migration, in order (owner security, then immutability), and every later migration sorts after them', dirs.indexOf(PREVIOUS) >= 0 && dirs.indexOf(SECURITY) === dirs.indexOf(PREVIOUS) + 1 && dirs.indexOf(IMMUTABLE) === dirs.indexOf(SECURITY) + 1 && dirs.slice(dirs.indexOf(IMMUTABLE) + 1).every((d) => d > IMMUTABLE));
   check('every migration directory holds a migration.sql (nothing half-created)', dirs.every((d) => readFileSync(`${DIR}/${d}/migration.sql`, 'utf8').length > 0));
   check('the lock file names PostgreSQL', /provider\s*=\s*"postgresql"/.test(readFileSync(`${DIR}/migration_lock.toml`, 'utf8')));
   for (const name of [SECURITY, IMMUTABLE]) {
@@ -111,7 +112,7 @@ section('E. the operator documentation matches the migrations and the code');
   check('...names both migrations, the direct-URL migrate command and the Render health recommendation', doc.includes(IMMUTABLE) && doc.includes('20261209090000_add_owner_security_and_audit_actions') && /DATABASE_URL='<the DIRECT url>' npx prisma migrate deploy/.test(doc) && /Health Check Path\* to \*\*`\/health`\*\*/.test(doc));
   const limits = readFileSync('src/middleware/owner-rate-limits.ts', 'utf8');
   const names = [...limits.matchAll(/name: '(owner-[a-z-]+)'/g)].map((m) => m[1]!);
-  check('...lists every owner rate-limit namespace that exists in the code', names.length === 7 && names.every((n) => doc.includes(`\`${n}\``)));
+  check('...lists every owner rate-limit namespace that exists in the code', names.length === 8 && names.every((n) => doc.includes(`\`${n}\``)));
 }
 
 console.log(`\nRESULT: pass=${pass} fail=${fail}`);

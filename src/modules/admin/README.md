@@ -8,16 +8,16 @@ The Admin module provides secure authentication and authorization for school adm
 
 ### POST /api/admin/register
 
-Register the **first** admin of a school. This needs the school's **one-time setup token**, which the API returned (once) when the school
-was created (`POST /api/schools`) or which an operator issued with the recovery command (see "Setup tokens" below). The school UUID alone is
-**not** enough.
+Register the **first** admin of a school with the school's **one-time registration code** (the invitation). The platform owner receives the code
+once, when creating the school in the owner console or when generating a new one (`POST /api/platform/schools/:id/registration-invitation`), and shares
+the School ID and the code with the school. (The deprecated public `POST /api/schools` and the operator recovery command also issue one; see "Setup
+tokens" below: "setup token" is the older name of the same code.) The school UUID alone is **not** enough: it is not a secret.
 
 **Request Body:**
 ```json
 {
   "schoolId": "uuid",
-  "setupToken": "stk_<43 characters>",
-  "name": "Admin Name",
+  "registrationCode": "stk_<43 characters>",
   "email": "admin@school.com",
   "password": "StrongPass123"
 }
@@ -25,17 +25,29 @@ was created (`POST /api/schools`) or which an operator issued with the recovery 
 
 **Validations:**
 - `schoolId`: Required, valid UUID
-- `setupToken`: Required, the token's format (`stk_` + 43 URL-safe characters). A malformed value is a `400`
-- `name`: Required, 1-200 characters
-- `email`: Required, valid email format, unique per school
-- `password`: Required, minimum 8 characters, must contain uppercase, lowercase, and number
+- `registrationCode`: Required, the code's format (`stk_` + 43 URL-safe characters; surrounding spaces are ignored). A malformed value is a `400`.
+  `setupToken` is its **deprecated alias**: send exactly one of the two
+- `name`: **Optional**, 1-200 characters. Without it the admin has no name (`name: null`); clients show the email instead
+- `email`: Required, valid email format (at most 254 characters), unique per school
+- `password`: Required, minimum 8 characters, must contain uppercase, lowercase, and number (the client asks for it twice; the API takes it once)
 
-**Responses:** `201` admin created. `400` validation error (the token is **not** used up). `401` `Invalid or expired setup token`: the **same**
-answer for an unknown school, a wrong token, another school's token, an expired token and an already-used token, so it reveals nothing about
-which schools exist. `409` the school already has an administrator (a token only authorizes the first one; the token is not consumed).
-`429` rate limit.
+**Responses:** `201` admin created, with `mustChangePassword: false` (they chose this password) and no password hash; they then sign in with
+`POST /api/admin/login`. `400` validation error (the code is **not** used up). `401` `Invalid or expired registration code`: the **same** answer for
+an unknown school, a wrong code, another school's code, an expired, revoked or already-used code, so it reveals nothing about which schools or codes
+exist. Only with a valid code: `403` with `code` `SCHOOL_SUSPENDED` / `SUBSCRIPTION_EXPIRED` / `SUBSCRIPTION_NOT_STARTED` / `SUBSCRIPTION_CANCELLED` /
+`SUBSCRIPTION_SUSPENDED` (the school does not admit administrators now; the code is **not** used up), and `409` `SCHOOL_HAS_ADMIN` (a code only
+authorizes the first administrator; not used up). `429` rate limit.
 
-**Rate Limit**: 3 requests per hour per client (checked before the token is looked at)
+**Atomicity:** the code is claimed with one conditional `UPDATE … RETURNING` (this school, unconsumed, unrevoked, unexpired) in the same transaction as
+the admin's creation; concurrent registrations with one code queue on that row and exactly one succeeds. Any failure rolls the claim back.
+
+**Audit:** `SCHOOL_ADMIN_REGISTERED` (actor: the new admin; metadata: their email). A refused attempt against an **existing** school records
+`SCHOOL_ADMIN_REGISTRATION_FAILED` (actor `SYSTEM`; metadata: only a reason category such as `INVALID_CODE`, `CODE_EXPIRED`, `CODE_REVOKED`,
+`CODE_CONSUMED`, `SCHOOL_ACCESS_REFUSED`, `SCHOOL_HAS_ADMIN`). Never the code, its hash or the password.
+
+**Rate Limit** (`src/middleware/registration-rate-limit.ts`, checked before the code is looked at): **10 attempts per school per hour** under a
+**platform-wide ceiling of 60 per minute**. Never keyed on the client address: with `TRUST_PROXY` unset every visitor shares one address behind the
+proxies, so a per-address limit was one bucket for the whole platform (security review V-1). 429 with `Retry-After`; 503 if the counter store is unavailable.
 
 ### POST /api/admins
 
@@ -210,7 +222,7 @@ Get current authenticated admin information.
 
 ### Rate Limiting
 - **Login**: 5 attempts per 15 minutes per IP
-- **Registration**: 3 attempts per hour per IP
+- **Registration**: 10 attempts per school per hour, 60 per minute platform-wide (not per IP)
 - **Implementation**: In-memory (production should use Redis)
 
 ### Error Messages
@@ -284,7 +296,7 @@ model AdminSession {
 There is **no public way to reissue a token**. An operator with access to the server and its environment runs:
 
 ```bash
-npm run setup-token -- --school-id <school uuid> --confirm-code <the school's code> [--ttl-hours <1-168>]
+npm run setup-token -- --school-id <school uuid> --confirm-code <the school's code> [--ttl-hours <1-168>] [--replace-pending]
 # production build:  node dist/cli/issue-setup-token.js --school-id ... --confirm-code ...
 ```
 
@@ -293,6 +305,10 @@ existed, or whose admins were all removed) has no admin. A school that already h
 `POST /api/admins`.
 
 - `--confirm-code` must be the school's code (typed, case-sensitive) so a wrong UUID cannot rotate another school's token.
+- A school whose code is still **PENDING** (unused, unrevoked, unexpired) is refused (exit 3), so a code the owner already shared is never replaced
+  silently. Prefer the owner console (revoke, then generate). For a pending code that was lost or leaked, add the explicit switch `--replace-pending`.
+- Every issued code is recorded in the platform audit trail in the same transaction (`REGISTRATION_INVITATION_CREATED` or `_REGENERATED`, actor `SYSTEM`,
+  metadata `via: operator-cli`, the previous status and `replacedPending`); the code itself never is.
 - Only that school's token row is written; a previous token (expired, unused or consumed) is replaced and stops working immediately.
 - **The token is the only thing printed on stdout** (one line); everything else (school name, expiry, next steps, errors) goes to stderr.
   Send it straight to where it is needed, for example `npm run setup-token -- ... 2>/dev/null | pbcopy`, or redirect stdout to a
@@ -363,7 +379,7 @@ app.get('/protected', {
 
 **Pre-configured:**
 - `authRateLimiter`: 5 requests per 15 minutes
-- `registrationRateLimiter`: 3 requests per hour
+- `registrationRateLimiter` (`registration-rate-limit.ts`): 10 per school per hour + 60 per minute globally
 
 **Usage:**
 ```typescript
@@ -468,7 +484,7 @@ TRUST_PROXY=false            # Trusted proxies for request.ip and the rate limit
   default is used and a warning is logged). The value is never logged.
 - **`TRUST_PROXY`**: default `false` (X-Forwarded-For is ignored). Behind a reverse proxy set a hop count (`1`..`10`) or the proxy
   addresses/CIDR ranges; "trust everyone" (`true`, `*`, any `/0`) is refused at startup.
-- **Rate limits** (`auth` 5 per 15 min, `registration` 3 per hour, `school-creation` 3 per 24 h) have **separate counters per limiter and
+- **Rate limits** (`auth` 5 per 15 min, `registration-school` 10 per school per hour + `registration-global` 60 per minute, `school-creation` 3 per 24 h) have **separate counters per limiter and
   per client** (IPv6 clients are limited as their /64). Counters are **in memory of one process**: run one instance, or also enforce the
   limits at the proxy.
 

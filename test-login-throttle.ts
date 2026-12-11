@@ -7,12 +7,13 @@
 //   D  independence: accounts, schools and client addresses never share counters
 //   E  no account enumeration: unknown and known accounts get identical responses and identical delays
 //   F  privacy: stored keys are purpose-separated hashes; the raw email, school id and address appear in no key and no log
-//   G  registration: 3 per client address per hour (shared store)
+//   G  registration: 10 per SCHOOL per hour under a platform-wide ceiling, never per client address (shared store; security review V-1)
 //   H  TWO independent API processes (own Prisma client and pool each) enforce the same limits, under concurrency
 //   I  store outage: login and registration FAIL CLOSED (503), a correct password does not bypass it, nothing is logged with identifiers
 //   J  compatibility: the success response, the session cookie attributes and the 401 body are unchanged
 import './test-fixtures/require-disposable-db.js'; // MUST stay the first import: it proves the disposable database (and switches dotenv off) before anything else can run
 import { spawn, type ChildProcess } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { buildApp } from './src/app.js';
 import prisma from './src/config/database.js';
 import { counterKey, setRateLimitKeySecret } from './src/middleware/rate-limit.distributed.js';
@@ -36,6 +37,7 @@ const A = (Math.random() * 200 | 0) + 20; // second octet of this run's addresse
 const B = (Math.random() * 250 | 0) + 1;
 let ipN = 0;
 const usedIps: string[] = [];
+const regSchools: string[] = []; // the school ids whose registration counters this run created (deleted at the end)
 const nextIp = (): string => { ipN++; const ip = `198.${A}.${B}.${ipN}`; usedIps.push(ip); return ip; };
 const accountsUsed: Array<{ schoolId: string; email: string }> = [];
 const track = (schoolId: string, email: string): void => { accountsUsed.push({ schoolId, email: email.toLowerCase() }); };
@@ -285,15 +287,21 @@ async function main(): Promise<void> {
     }
 
     // ===============================================================================================================
-    section('G. Registration: 3 per client address per hour');
+    section('G. Registration: 10 per school per hour, not per client address');
     {
       const ip = nextIp();
-      const reg = (i: number) => post('/api/admin/register', { schoolId: schoolA.id, setupToken: `stk_${'a'.repeat(43)}`, name: 'Reg Test', email: `reg${i}-${RUN}@lthr.test`, password: PASSWORD }, ip);
-      const first = [await reg(1), await reg(2), await reg(3)];
-      const fourth = await reg(4);
-      check('three attempts are answered by the handler (401: the token is wrong), the 4th gets 429', first.every((r) => r.status === 401) && fourth.status === 429, `${first.map((r) => r.status)} ${fourth.status} ${first[0]!.text}`);
-      check('...with the existing 429 body and a Retry-After of about one hour', fourth.text === JSON.stringify({ success: false, message: 'Too many requests. Please try again later.' }) && Number(fourth.headers['retry-after']) > 3_500 && Number(fourth.headers['retry-after']) <= 3_600, String(fourth.headers['retry-after']));
-      check('another address is not affected', (await post('/api/admin/register', { schoolId: schoolA.id, setupToken: `stk_${'a'.repeat(43)}`, name: 'Reg Test', email: `reg9-${RUN}@lthr.test`, password: PASSWORD }, nextIp())).status !== 429);
+      const target = randomUUID(); // a fresh school id for every run (the counters persist); an unknown school is limited exactly like an existing one
+      regSchools.push(target);
+      const reg = (i: number, from = ip, schoolId = target) => post('/api/admin/register', { schoolId, setupToken: `stk_${'a'.repeat(43)}`, name: 'Reg Test', email: `reg${i}-${RUN}@lthr.test`, password: PASSWORD }, from);
+      const first: Awaited<ReturnType<typeof reg>>[] = [];
+      for (let i = 1; i <= 10; i++) first.push(await reg(i));
+      const eleventh = await reg(11);
+      check('ten attempts against one school are answered by the handler (401: wrong code / unknown school), the 11th gets 429', first.every((r) => r.status === 401) && eleventh.status === 429, `${first.map((r) => r.status)} ${eleventh.status} ${first[0]!.text}`);
+      check('...with the existing 429 body and a Retry-After of about one hour', eleventh.text === JSON.stringify({ success: false, message: 'Too many requests. Please try again later.' }) && Number(eleventh.headers['retry-after']) > 3_500 && Number(eleventh.headers['retry-after']) <= 3_600);
+      check('the limit belongs to the SCHOOL: another client address is refused too (the address is not an identity while TRUST_PROXY is unset)', (await reg(12, nextIp())).status === 429);
+      const other = randomUUID();
+      regSchools.push(other);
+      check('another school is not affected, from the SAME address', (await reg(13, ip, other)).status !== 429);
       check('login attempts from that address are separate (registration limit does not consume the login allowance)', (await login(schoolA.id, emails.ok, PASSWORD, ip)).status === 200);
     }
 
@@ -336,14 +344,14 @@ async function main(): Promise<void> {
       const clearViaRemote = await remotePost(remote, '/api/admin/login', { schoolId: schoolA.id, email: emails.h, password: PASSWORD }, nextIp());
       check('a successful login through the other process clears the account state for both', clearViaRemote.status === 200 && (await acctCount(schoolA.id, emails.h)) === null, `${clearViaRemote.status}`);
 
-      // registration is shared as well
-      const rip = nextIp();
-      const regBody = (i: number) => ({ schoolId: schoolA.id, setupToken: `stk_${'b'.repeat(43)}`, name: 'Reg Test', email: `rr${i}-${RUN}@lthr.test`, password: PASSWORD });
-      const r1 = await post('/api/admin/register', regBody(1), rip);
-      const r2 = await remotePost(remote, '/api/admin/register', regBody(2), rip);
-      const r3 = await post('/api/admin/register', regBody(3), rip);
-      const r4 = await remotePost(remote, '/api/admin/register', regBody(4), rip);
-      check('registration: 3 attempts spread over both processes, the 4th (through the other process) is 429', [r1, r2, r3].every((r) => r.status !== 429) && r4.status === 429, `${r1.status} ${r2.status} ${r3.status} ${r4.status}`);
+      // registration is shared as well: one school's 10 attempts, spread over both processes
+      const sharedSchool = randomUUID();
+      regSchools.push(sharedSchool);
+      const regBody = (i: number) => ({ schoolId: sharedSchool, setupToken: `stk_${'b'.repeat(43)}`, name: 'Reg Test', email: `rr${i}-${RUN}@lthr.test`, password: PASSWORD });
+      const spread: number[] = [];
+      for (let i = 1; i <= 10; i++) spread.push((i % 2 ? await post('/api/admin/register', regBody(i), nextIp()) : await remotePost(remote, '/api/admin/register', regBody(i), nextIp())).status);
+      const r11 = await remotePost(remote, '/api/admin/register', regBody(11), nextIp());
+      check('registration: 10 attempts against one school spread over both processes (and addresses), the 11th (through the other process) is 429', spread.every((st) => st !== 429) && r11.status === 429, `${spread.join()} ${r11.status}`);
     }
 
     // ===============================================================================================================
@@ -431,7 +439,7 @@ async function main(): Promise<void> {
     if (remote) await remote.stop();
     if (remoteDown) await remoteDown.stop();
     await app.close();
-    const keys = [...usedIps.map((ip) => counterKey('login-ip', `ip:${ip}`)), ...usedIps.map((ip) => counterKey('registration', `ip:${ip}`)), ...accountsUsed.map((a) => counterKey('login-account', accountIdentity(a.schoolId, a.email)))];
+    const keys = [...usedIps.map((ip) => counterKey('login-ip', `ip:${ip}`)), ...regSchools.map((id) => counterKey('registration-school', `school:${id}`)), ...accountsUsed.map((a) => counterKey('login-account', accountIdentity(a.schoolId, a.email)))];
     let removedCounters = 0;
     for (const key of keys) removedCounters += await prisma.$executeRaw`DELETE FROM "rate_limit_counters" WHERE "key" = ${key}`;
     await prisma.school.deleteMany({ where: { OR: [{ id: { in: [schoolA.id, schoolB.id] } }, { code: { startsWith: `LTHRSC${RUN}`.toUpperCase() } }] } });

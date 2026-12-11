@@ -6,6 +6,7 @@ import { emptyBodySchema, schoolAdminParamSchema, schoolIdParamSchema } from '..
 import { platformSchoolAdminService } from '../platform-school-admin/platform-school-admin.service.js';
 import { createSubscriptionSchema, extendSubscriptionSchema, updateSubscriptionSchema } from '../platform-subscription/platform-subscription.schema.js';
 import { platformSubscriptionService } from '../platform-subscription/platform-subscription.service.js';
+import { registrationInvitationService } from '../registration-invitation/registration-invitation.service.js';
 import { ownerHandler } from './platform-http.js';
 
 // Thin handlers: validate (strict Zod), call the service with the owner's id, answer in the standard envelope.
@@ -61,6 +62,23 @@ export const platformOperationsController = {
     emptyBodySchema.parse(req.body ?? {});
     const data = await platformSchoolAdminService.resetPassword(id, adminId, owner.id);
     return { message: 'A new temporary password was issued. It is shown only once', data, noStore: true };
+  }),
+
+  // ---- registration invitations (the one-time code with which a school's first administrator registers)
+  getInvitation: ownerHandler(async (req) => {
+    const { id } = schoolIdParamSchema.parse(req.params);
+    return { message: 'Registration invitation retrieved successfully', data: await registrationInvitationService.getStatus(id) };
+  }),
+  generateInvitation: ownerHandler(async (req, owner) => {
+    const { id } = schoolIdParamSchema.parse(req.params);
+    emptyBodySchema.parse(req.body ?? {});
+    const data = await registrationInvitationService.generate(id, owner.id);
+    return { status: 201, message: 'A new registration code was generated. It is shown only once', data, noStore: true };
+  }),
+  revokeInvitation: ownerHandler(async (req, owner) => {
+    const { id } = schoolIdParamSchema.parse(req.params);
+    emptyBodySchema.parse(req.body ?? {});
+    return { message: 'The registration code was revoked. It can no longer be used', data: await registrationInvitationService.revoke(id, owner.id) };
   }),
 
   // ---- analytics, audit, health

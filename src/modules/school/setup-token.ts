@@ -2,7 +2,8 @@ import { createHash, randomBytes } from 'node:crypto';
 import { type Prisma } from '@prisma/client';
 
 // ---------------------------------------------------------------------------
-// School setup tokens: the single-use credential that authorizes the FIRST admin of a school.
+// School setup tokens (the owner console and the school app call them REGISTRATION CODES): the single-use credential that authorizes the FIRST admin of a school.
+// The owner-side lifecycle (generate, revoke, status) is src/modules/registration-invitation/registration-invitation.service.ts.
 //
 //   * 256 random bits from the operating system's CSPRNG, shown to the caller exactly once, in the response that issues it.
 //   * Only the SHA-256 hash is stored. A token has full entropy, so a plain fast hash is the right tool (no salt or slow KDF is needed),
@@ -54,6 +55,6 @@ export async function rotateSetupToken(tx: Prisma.TransactionClient, schoolId: s
     INSERT INTO "school_setup_tokens" ("id", "schoolId", "tokenHash", "expiresAt", "createdAt")
     VALUES (gen_random_uuid()::text, ${schoolId}, ${tokenHash}, ${expiresAt}, now())
     ON CONFLICT ("schoolId") DO UPDATE
-    SET "tokenHash" = EXCLUDED."tokenHash", "expiresAt" = EXCLUDED."expiresAt", "createdAt" = EXCLUDED."createdAt", "consumedAt" = NULL, "consumedByAdminId" = NULL`;
+    SET "tokenHash" = EXCLUDED."tokenHash", "expiresAt" = EXCLUDED."expiresAt", "createdAt" = EXCLUDED."createdAt", "consumedAt" = NULL, "consumedByAdminId" = NULL, "revokedAt" = NULL`;
   return { token, expiresAt };
 }

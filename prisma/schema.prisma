@@ -54,6 +54,11 @@ enum PlatformAuditAction {
   OWNER_DEACTIVATED
   OWNER_REACTIVATED
   OWNER_SESSIONS_REVOKED
+  REGISTRATION_INVITATION_CREATED
+  REGISTRATION_INVITATION_REVOKED
+  REGISTRATION_INVITATION_REGENERATED
+  SCHOOL_ADMIN_REGISTERED
+  SCHOOL_ADMIN_REGISTRATION_FAILED
 }
 
 enum AcademicYearStatus {
@@ -122,9 +127,11 @@ model School {
 }
 
 model Admin {
-  id           String @id @default(uuid())
+  id           String  @id @default(uuid())
   schoolId     String
-  name         String
+  // Migration 20261211090000: optional. An administrator who registers with a school's invitation code gives only an email and a password; every admin
+  // created before (and every admin added with a name) keeps it. Readers show the email when there is no name.
+  name         String?
   email        String
   passwordHash String
   // Migration 20261207090000. isActive=false disables the account (its sessions stop working). mustChangePassword=true (a temporary password issued by the platform
@@ -148,9 +155,11 @@ model Admin {
   @@map("admins")
 }
 
-// The single-use credential that authorizes the FIRST admin of a school (issued when the school is created, or by the operator-run
-// recovery command). Only the SHA-256 hash of the token is stored; the raw token is shown once. One row per school (UNIQUE schoolId): a
-// rotation replaces the row. The CHECK constraints are in the migration SQL (Prisma cannot express them).
+// The school's REGISTRATION INVITATION: the single-use code that authorizes the FIRST admin of a school (issued by the platform owner when the school
+// is created or later from the owner console, by the deprecated public school creation, or by the operator-run recovery command). Only the
+// SHA-256 hash of the code is stored; the raw code is shown once. One row per school (UNIQUE schoolId), so a school never has two usable codes:
+// generating a new one replaces a revoked, expired or consumed row. Status: PENDING (usable), CONSUMED, REVOKED or EXPIRED (derived from the
+// columns). The CHECK constraints are in the migration SQL (Prisma cannot express them).
 model SchoolSetupToken {
   id                String    @id @default(uuid())
   schoolId          String    @unique
@@ -158,6 +167,8 @@ model SchoolSetupToken {
   expiresAt         DateTime  @db.Timestamptz(3)
   consumedAt        DateTime? @db.Timestamptz(3)
   consumedByAdminId String?
+  // Migration 20261211090000. Set when the platform owner revokes an unused code; a revoked code can never be claimed.
+  revokedAt         DateTime? @db.Timestamptz(3)
   createdAt         DateTime  @default(now()) @db.Timestamptz(3)
 
   school          School @relation(fields: [schoolId], references: [id], onDelete: Cascade)

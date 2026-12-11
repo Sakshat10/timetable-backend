@@ -11,7 +11,7 @@ const TX_OPTIONS = { maxWait: 10_000, timeout: 20_000 } as const;
 
 /** The ONLY columns of an administrator the owner ever sees. Never the password hash; sessions and temporary passwords are not stored in a readable form. */
 const SAFE_ADMIN = { id: true, schoolId: true, name: true, email: true, isActive: true, mustChangePassword: true, passwordChangedAt: true, createdAt: true } as const;
-type SafeAdminRow = { id: string; schoolId: string; name: string; email: string; isActive: boolean; mustChangePassword: boolean; passwordChangedAt: Date | null; createdAt: Date };
+type SafeAdminRow = { id: string; schoolId: string; name: string | null; email: string; isActive: boolean; mustChangePassword: boolean; passwordChangedAt: Date | null; createdAt: Date };
 const adminView = (a: SafeAdminRow) => ({
   id: a.id,
   schoolId: a.schoolId,

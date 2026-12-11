@@ -1,7 +1,8 @@
 import { type FastifyInstance, type FastifySchemaCompiler } from 'fastify';
 import { adminController } from './admin.controller.js';
 import { authMiddleware } from '../../middleware/auth.middleware.js';
-import { loginThrottle, passwordChangeRateLimiter, registrationRateLimiter } from '../../middleware/auth-rate-limits.js';
+import { loginThrottle, passwordChangeRateLimiter } from '../../middleware/auth-rate-limits.js';
+import { registrationRateLimiter } from '../../middleware/registration-rate-limit.js';
 import { type CreateAdminInput, type LoginAdminInput, type RegisterAdminInput } from './admin.schema.js';
 
 // POST /admins validates with Zod in the controller (strict: unknown fields such as schoolId are a 400 in the standard envelope), not with
@@ -24,7 +25,8 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
         'its code, and a school that already has an administrator is 409 SCHOOL_HAS_ADMIN (further administrators are added by an authenticated administrator ' +
         'with POST /api/admins). No name is needed. The new administrator chose this password, so `mustChangePassword` is false; they then sign in with ' +
         'POST /api/admin/login (school ID, email, password). Send `registrationCode`; `setupToken` is its deprecated alias (exactly one of the two). ' +
-        'Rate-limited to 3 per hour per client.',
+        'Rate-limited without relying on the client address: at most 10 attempts per school per hour, and a platform-wide ceiling of 60 per minute ' +
+        '(see src/middleware/registration-rate-limit.ts). A limited request is answered 429 before the code is looked at.',
       body: {
         type: 'object',
         required: ['schoolId', 'email', 'password'],

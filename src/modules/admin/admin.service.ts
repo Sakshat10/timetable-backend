@@ -1,6 +1,7 @@
 import { type Admin, type PrismaClient } from '@prisma/client';
 import prisma from '../../config/database.js';
 import { type RegisterAdminData, type LoginAdminInput, type CreateAdminInput } from './admin.schema.js';
+import { registrationFailureAuditor, type RegistrationFailureAuditor } from './registration-failure-audit.js';
 import { hashSetupToken } from '../school/setup-token.js';
 import { assertSchoolAccess } from '../school-access/school-access.js';
 import { recordAuditEvent } from '../platform-audit/platform-audit.js';
@@ -18,7 +19,10 @@ const invalidRegistrationCode = (): AppError => new AppError(401, 'Invalid or ex
 export const LAST_USED_WRITE_INTERVAL_MS = 60_000;
 
 export class AdminService {
-  constructor(private readonly db: PrismaClient = prisma) {}
+  constructor(
+    private readonly db: PrismaClient = prisma,
+    private readonly failureAudit: RegistrationFailureAuditor = registrationFailureAuditor
+  ) {}
 
   /**
    * First-admin registration with the school's one-time registration code (the invitation).
@@ -31,7 +35,7 @@ export class AdminService {
    *   3. The school must have no admin yet (a code only ever authorizes the first one).
    *   4. Create the admin (no name required; mustChangePassword false: they chose this password), record who consumed the code, audit SCHOOL_ADMIN_REGISTERED.
    * Any failure rolls the whole transaction back, INCLUDING the claim, so a valid code is never burned by an error of ours (or by a suspension that is later
-   * lifted).
+   * lifted). A refused attempt against an existing school is audited (SCHOOL_ADMIN_REGISTRATION_FAILED: a reason category only, capped, not awaited) after the rollback.
    */
   async registerAdmin(data: RegisterAdminData): Promise<Omit<Admin, 'passwordHash'>> {
     const passwordHash = await hashPassword(data.password);
@@ -73,6 +77,8 @@ export class AdminService {
         { maxWait: 10_000, timeout: 20_000 }
       );
     } catch (error) {
+      // bounded, not awaited (no timing signal), never changes this answer: registration-failure-audit.ts
+      this.failureAudit.record(data.schoolId, tokenHash, error);
       if (isUniqueViolation(error)) throw new AppError(409, 'This school already has an administrator. Ask an existing administrator to add you', undefined, 'SCHOOL_HAS_ADMIN');
       throw error;
     }

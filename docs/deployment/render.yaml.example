@@ -8,11 +8,18 @@
 #     (Render asks for it in the dashboard) or is a documented non-secret default;
 #   - NO preDeployCommand and no migration hook: migrations are run by hand with the direct database URL (section 5);
 #   - TRUST_PROXY is deliberately absent (leave it unset until section 2.4 evidence exists);
-#   - the Docker option (recommended in section 4) would replace "runtime: node", buildCommand and startCommand with
-#     "runtime: docker"; it needs a Dockerfile that has been built and tested, which does not exist yet.
+#   - the Docker option (RECOMMENDED, section 4 option A) replaces "runtime: node", buildCommand and startCommand with "runtime: docker"
+#     (see the commented block at the end of this file); the repository's Dockerfile has been built and checked on Linux locally.
 # Check every key against Render's current Blueprint specification before use: this sketch was NOT validated by Render.
-# Solver provisioning on Render's native image (python3 / venv availability and version) is UNVERIFIED: if the build
-# fails at the venv or import step, that is the intended loud failure.
+#
+# WHY THE SOLVER NEEDS A BUILD STEP. The API starts a Python program (OR-Tools) as a child process, from solver/.venv/bin/python. solver/.venv is git-ignored, so a
+# plain "npm ci && npm run build" never creates it, and every generation then fails with SOLVER_UNAVAILABLE "The Python interpreter is not available (ENOENT)".
+# Render's native Node runtime is only preloaded with Node tooling (https://render.com/docs/native-runtimes): whether python3 and its venv module exist there, and
+# which version, is UNVERIFIED. The build command below therefore ends with two gates that FAIL THE BUILD (so the deploy fails at build time instead of going live without a solver):
+#   solver/provision.sh        creates the venv with python3 and installs the pinned OR-Tools; stops with the reason (no python3, unsupported version, no venv module)
+#   dist/cli/check-solver.js   resolves the interpreter exactly as the running service does and imports OR-Tools with it
+# The venv points at the python3 that created it, so it must exist where the service RUNS. Whether Render's build step and the running service share the same Python
+# installation is not stated in its documentation: if the service starts and its log says "SOLVER UNAVAILABLE [INTERPRETER_BROKEN_LINK]", use Docker.
 # =====================================================================================================================
 services:
   - type: web
@@ -27,9 +34,8 @@ services:
       npm ci --include=dev --ignore-scripts &&
       npx prisma generate &&
       npm run build &&
-      python3 -m venv solver/.venv &&
-      solver/.venv/bin/pip install --no-cache-dir -r solver/requirements.txt &&
-      solver/.venv/bin/python -c "import ortools; print('ortools', ortools.__version__)"
+      bash solver/provision.sh &&
+      node dist/cli/check-solver.js
     startCommand: node dist/server.js
     envVars:
       - key: NODE_ENV
@@ -49,3 +55,33 @@ services:
       - key: SOLVER_MAX_CONCURRENT_RUNS
         sync: false
       # NOT set here on purpose: TRUST_PROXY, ENABLE_API_DOCS, PUBLIC_SCHOOL_REGISTRATION, PORT (Render injects it).
+
+# ---------------------------------------------------------------------------------------------------------------------
+# OPTION A (recommended): the same service as a Docker service. Python 3.14.7, OR-Tools and Node 24 are in the image, so the interpreter exists by construction.
+# Replace the service above with this one (a service's runtime is changed in the dashboard, or by recreating it). The environment variables are the SAME as above
+# (SOLVER_WORKERS, SOLVER_MAX_CONCURRENT_RUNS, ...): the worker and concurrency settings are read at run time and are not part of the image. There is no buildCommand or
+# startCommand: Render builds the Dockerfile and runs its CMD. NODE_VERSION is not used (the image pins Node).
+#
+#  - type: web
+#    name: timetable-backend            # placeholder
+#    runtime: docker
+#    dockerfilePath: ./Dockerfile
+#    dockerContext: .
+#    plan: <choose a plan: at least 2 GiB RAM per concurrent solve>
+#    region: <same region as the database>
+#    autoDeploy: false
+#    healthCheckPath: /health
+#    maxShutdownDelaySeconds: 60
+#    envVars:                           # same keys as above (NODE_ENV is already production in the image)
+#      - key: DATABASE_URL
+#        sync: false
+#      - key: COOKIE_SECRET
+#        sync: false
+#      - key: FRONTEND_URL
+#        sync: false
+#      - key: PLATFORM_ADMIN_URL
+#        sync: false
+#      - key: SOLVER_WORKERS
+#        sync: false
+#      - key: SOLVER_MAX_CONCURRENT_RUNS
+#        sync: false

@@ -49,6 +49,7 @@ async function main(): Promise<void> {
     const s1 = await startServer(4123, {});
     servers.push(s1);
     check('the server started and announces the runner', /generation runner started/i.test(s1.out()), s1.out().slice(-300));
+    check('the real startup logs ONE solver verdict: "✓ Solver ready (Python x, OR-Tools y)" (the real interpreter imported OR-Tools), and no SOLVER UNAVAILABLE line', await waitFor(() => /✓ Solver ready \(Python \d+\.\d+\.\d+, OR-Tools \d+\.\d+\.\d+\)/.test(s1.out()), 30_000, 200) && !/SOLVER UNAVAILABLE/.test(s1.out()), s1.out().slice(-400));
     const post = await http(s1, 'POST', '/api/timetable-generations', { academicYearId: year.yearId, options: { seed: 5 } });
     const id: string = post.body.data?.generationRunId;
     check('POST over HTTP: 202 with a Location header', post.status === 202 && post.headers.get('location') === `/api/timetable-generations/${id}`, `${post.status}`);
@@ -87,6 +88,7 @@ async function main(): Promise<void> {
     const year3 = await seedYear(world, 'srv3');
     const s3 = await startServer(4125, { GENERATION_RUNNER_ENABLED: 'false' });
     servers.push(s3);
+    check('the API-only instance does not check the solver (it needs none): a "skipped" line, no error', await waitFor(() => /Solver check skipped/.test(s3.out()), 10_000, 200) && !/SOLVER UNAVAILABLE/.test(s3.out()), s3.out().slice(-300));
     const p3 = await http(s3, 'POST', '/api/timetable-generations', { academicYearId: year3.yearId });
     check('POST is accepted (202)', p3.status === 202, `${p3.status}`);
     await new Promise((r) => setTimeout(r, 4_000));

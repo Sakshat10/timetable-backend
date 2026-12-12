@@ -1,0 +1,35 @@
+# Keeps secrets and local state out of the Docker build context (the context is sent to the Docker daemon / the build service).
+# Environment files: the repository root holds the real .env.
+.env
+.env.*
+!.env.example
+
+.git
+.gitignore
+node_modules
+dist
+*.log
+.DS_Store
+
+# local solver environment: the image creates its own (a venv points at the Python that made it)
+solver/.venv
+**/__pycache__
+**/*.pyc
+solver/tests
+
+# not needed to build or run the service
+e2e
+docs
+test-*
+.vscode
+.idea
+
+# local tool state and stray compiled files (git-ignored; never part of a Git-based build)
+.agents
+.claude
+.cursor
+.devin
+.github
+.playwright-mcp
+prisma.config.js*
+prisma.config.d.ts*

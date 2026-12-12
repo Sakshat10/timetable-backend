@@ -9,6 +9,7 @@ import { startRateLimitCleanup, type CleanupHandle } from './middleware/rate-lim
 import { setDraining } from './modules/health/readiness.js';
 import { createGenerationRunnerFromEnv } from './modules/timetable-generation/timetable-generation.runner.js';
 import { registerGenerationRunner } from './modules/timetable-generation/timetable-generation.runner-handle.js';
+import { reportSolverStartup } from './modules/timetable-generation/timetable-generation.solver-diagnostics.js';
 
 const PORT = parseInt(process.env.PORT || '4000', 10);
 const HOST = process.env.HOST || '0.0.0.0';
@@ -45,6 +46,8 @@ async function start() {
       runner.start();
       console.log('✓ Timetable generation runner started');
     }
+    // One clear verdict in the log about the solver installation (interpreter, entrypoint, OR-Tools). Not awaited, never fatal: schools can use everything else without it.
+    void reportSolverStartup({ info: (m) => console.log(m), error: (m) => console.error(m) }, runner !== null);
   } catch (error) {
     console.error('Failed to start server:', error);
     process.exit(1);

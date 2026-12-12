@@ -15,7 +15,9 @@
     "postinstall": "prisma skills sync || exit 0",
     "setup-token": "tsx src/cli/issue-setup-token.ts",
     "owner:create": "tsx src/cli/create-platform-owner.ts",
-    "owner:manage": "tsx src/cli/manage-platform-owners.ts"
+    "owner:manage": "tsx src/cli/manage-platform-owners.ts",
+    "solver:provision": "bash solver/provision.sh",
+    "solver:check": "tsx src/cli/check-solver.ts"
   },
   "keywords": [],
   "author": "",

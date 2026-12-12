@@ -15,7 +15,9 @@ python3 -m venv .venv                      # Python 3.14.7 (see .python-version)
 .venv/bin/pip install -r requirements.txt  # ortools==9.15.6755 (the only direct dependency)
 ```
 
-Verified on Python 3.14.7 / OR-Tools 9.15.6755 / Apple M2 (arm64, macOS). Other combinations are untested.
+Verified on Python 3.14.7 / OR-Tools 9.15.6755 / Apple M2 (arm64, macOS) and, in the Docker production image, on Linux (arm64 and, emulated, amd64). Other combinations are untested.
+
+**Deployments:** `solver/.venv` is git-ignored, so every deployment must create it on the machine that runs the service. Use `bash solver/provision.sh` (it checks the Python version, creates the venv, installs the pins and imports OR-Tools) and then `node dist/cli/check-solver.js` (`npm run solver:check` in development), or deploy the repository's `Dockerfile`. A service without it answers every generation with `SOLVER_UNAVAILABLE`; see `docs/deployment-readiness.md` section 4.1.
 
 ## Running
 
